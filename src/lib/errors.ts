@@ -1,0 +1,26 @@
+export type ErrorCode =
+  | "bad_request"
+  | "invalid_file"
+  | "file_too_large"
+  | "no_fields"
+  | "unsupported_tags"
+  | "template_syntax"
+  | "no_converter"
+  | "convert_timeout"
+  | "convert_failed"
+  | "clipboard_unavailable"
+  | "invalid_presets"
+  | "internal"
+
+/** Erro com mensagem já pronta para mostrar na tela (sem dados do usuário). */
+export class AppError extends Error {
+  readonly code: ErrorCode
+  readonly status: number
+
+  constructor(code: ErrorCode, message: string, status = 400) {
+    super(message)
+    this.name = "AppError"
+    this.code = code
+    this.status = status
+  }
+}

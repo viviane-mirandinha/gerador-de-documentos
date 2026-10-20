@@ -1,0 +1,20 @@
+# dependências e build
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# documentos do usuário: nunca entram no git (exceto o modelo de exemplo dos testes)
+*.docx
+*.pdf
+!test/fixtures/*.docx
+modelos/*
+!modelos/.gitkeep
+
+# configurações locais e arquivos de trabalho
+config/
+Archive.zip
+.claude/
+.env*
+.DS_Store
