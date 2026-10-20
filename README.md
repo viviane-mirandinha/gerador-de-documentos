@@ -3,7 +3,8 @@
 App web **local** e de uso pessoal: você envia um modelo `.docx` com campos `{{assim}}`,
 preenche um formulário e baixa o PDF. Roda só nesta máquina (`127.0.0.1`).
 
-- Nada é salvo: sem banco, sem histórico, sem login. (Exceção: os valores predefinidos que você cadastra
+- Protegido por senha (só o hash fica em `config/senha.json`; troque com `pnpm senha`). Tudo, páginas e APIs, exige login.
+- Nada é salvo: sem banco, sem histórico. (Exceção: os valores predefinidos que você cadastra
   em Configurações, num arquivo JSON local.)
 - Modelo e PDF vivem só em uma pasta temporária (criada por geração e apagada ao final, mesmo em erro).
 - Sem chamadas externas: sem analytics, sem CDN, sem fontes do Google. Telemetria do Next desligada.

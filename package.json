@@ -7,6 +7,7 @@
     "build": "cross-env NEXT_TELEMETRY_DISABLED=1 next build",
     "start": "cross-env NEXT_TELEMETRY_DISABLED=1 next start -H 127.0.0.1",
     "start:local": "node scripts/start-local.mjs",
+    "senha": "node scripts/definir-senha.mjs",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
