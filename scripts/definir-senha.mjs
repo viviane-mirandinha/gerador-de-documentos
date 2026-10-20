@@ -1,4 +1,4 @@
-// Define (ou troca) a senha do app. Grava só sal + hash em config/senha.json; a senha nunca é salva.
+// Define (ou troca) a senha do app. Grava só sal + hash em config/.idx-7c41e9.dat; a senha nunca é salva.
 // Uso: pnpm senha            (pergunta a senha)
 //      pnpm senha "minhaSenha"
 import { randomBytes, scrypt } from "node:crypto"
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url"
 // Mesmos parâmetros de src/lib/auth.ts.
 const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
-const file = process.env.AUTH_FILE?.trim() || path.join(root, "config", "senha.json")
+const file = process.env.AUTH_FILE?.trim() || path.join(root, "config", ".idx-7c41e9.dat")
 
 let password = process.argv[2]
 if (!password) {

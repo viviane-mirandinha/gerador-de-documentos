@@ -3,7 +3,7 @@
 App web **local** e de uso pessoal: você envia um modelo `.docx` com campos `{{assim}}`,
 preenche um formulário e baixa o PDF. Roda só nesta máquina (`127.0.0.1`).
 
-- Protegido por senha (só o hash fica em `config/senha.json`; troque com `pnpm senha`). Tudo, páginas e APIs, exige login.
+- Protegido por senha (só o hash fica em `config/.idx-7c41e9.dat`; troque com `pnpm senha`). Tudo, páginas e APIs, exige login.
 - Nada é salvo: sem banco, sem histórico. (Exceção: os valores predefinidos que você cadastra
   em Configurações, num arquivo JSON local.)
 - Modelo e PDF vivem só em uma pasta temporária (criada por geração e apagada ao final, mesmo em erro).

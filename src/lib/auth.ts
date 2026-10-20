@@ -15,11 +15,11 @@ export interface AuthRecord {
   hash: string
 }
 
-/** Arquivo com o sal e o hash da senha (a senha em si nunca é gravada): `config/senha.json` ou AUTH_FILE. */
+/** Arquivo com o sal e o hash da senha (a senha em si nunca é gravada): `config/.idx-7c41e9.dat` ou AUTH_FILE. */
 export function authFile(): string {
   return (
     process.env.AUTH_FILE?.trim() ||
-    path.join(/*turbopackIgnore: true*/ process.cwd(), "config", "senha.json")
+    path.join(/*turbopackIgnore: true*/ process.cwd(), "config", ".idx-7c41e9.dat")
   )
 }
 
