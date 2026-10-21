@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea"
 import type { TemplateField } from "@/lib/fields"
 import { autoFillValue } from "@/lib/autofill"
 import { brasiliaDate, brasiliaDateTime, brasiliaLongDate } from "@/lib/brasilia"
-import { buildPdfFileName, resolvePicks, type FileNamePicks } from "@/lib/filename"
+import { buildPdfFileName, buildTelegramText, resolvePicks, type FileNamePicks } from "@/lib/filename"
 import { formatValue } from "@/lib/format"
 import { presetValues, type Preset } from "@/lib/presets"
 import { cn } from "@/lib/utils"
@@ -116,6 +116,8 @@ export function Generator() {
   }
   const pdfName = source ? buildPdfFileName(sourceName(source), fields, values, picks) : ""
   const autoPicks = resolvePicks(fields, values)
+  const telegramText = source ? buildTelegramText(sourceName(source), fields, values, picks) : ""
+  const [telegramCopied, setTelegramCopied] = useState(false)
 
   const loadFolder = useCallback(async () => {
     try {
@@ -293,6 +295,17 @@ export function Generator() {
       setError("Não consegui falar com o servidor local. Ele está rodando?")
     } finally {
       setBusy(null)
+    }
+  }
+
+  async function copyTelegramName() {
+    setError(null)
+    try {
+      await navigator.clipboard.writeText(telegramText)
+      setTelegramCopied(true)
+      setTimeout(() => setTelegramCopied(false), 2500)
+    } catch {
+      setError("Não consegui copiar o texto. Selecione e copie manualmente.")
     }
   }
 
@@ -686,6 +699,14 @@ export function Generator() {
                 </Button>
               </div>
               <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  disabled={busy !== null}
+                  title={telegramText}
+                  onClick={() => void copyTelegramName()}
+                >
+                  {telegramCopied ? "Copiado!" : "Copiar nome para Telegram"}
+                </Button>
                 <Button
                   variant="outline"
                   disabled={busy !== null}

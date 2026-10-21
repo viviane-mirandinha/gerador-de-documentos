@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { toField } from "@/lib/fields"
-import { buildPdfFileName, pickClientNameField, pickCpfField, slugify } from "@/lib/filename"
+import { buildPdfFileName, buildTelegramText, pickClientNameField, pickCpfField, slugify } from "@/lib/filename"
 
 const fields = (...names: string[]) => names.map(toField)
 
@@ -95,5 +95,17 @@ describe("nomes de campo variados (regressão)", () => {
       "doc-acme-12345678901.pdf",
     )
     expect(buildPdfFileName("Doc.docx", f, values, { nameField: null, cpfField: null })).toBe("doc.pdf")
+  })
+})
+
+describe("texto para o Telegram", () => {
+  const campos = fields("nome_cliente")
+  it("junta documento e cliente", () => {
+    expect(buildTelegramText("mandado de intimacao.docx", campos, { nome_cliente: "  Ana   Souza " })).toBe(
+      "mandado de intimacao - Ana Souza",
+    )
+  })
+  it("sem cliente preenchido, só o documento", () => {
+    expect(buildTelegramText("termo.docx", campos, { nome_cliente: "" })).toBe("termo")
   })
 })

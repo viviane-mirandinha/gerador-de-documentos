@@ -162,3 +162,16 @@ export function buildPdfFileName(
   const cpfPart = cpf ? (values[cpf.name] ?? "").replace(/\D/g, "").slice(0, 14) : ""
   return `${[document, clientPart, cpfPart].filter(Boolean).join("-")}.pdf`
 }
+
+/** Texto para o Telegram: `<nome do documento> - <nome do cliente>` (o cliente é omitido se faltar). */
+export function buildTelegramText(
+  templateName: string,
+  fields: TemplateField[],
+  values: Record<string, string>,
+  picks: FileNamePicks = {},
+): string {
+  const document = templateName.replace(/.docx$/i, "").trim() || "documento"
+  const { client } = resolvePicks(fields, values, picks)
+  const name = client ? (values[client.name] ?? "").trim().replace(/s+/g, " ") : ""
+  return name ? `${document} - ${name}` : document
+}
