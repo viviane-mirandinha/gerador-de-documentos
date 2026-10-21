@@ -170,8 +170,8 @@ export function buildTelegramText(
   values: Record<string, string>,
   picks: FileNamePicks = {},
 ): string {
-  const document = templateName.replace(/.docx$/i, "").trim() || "documento"
+  const document = templateName.replace(/\.docx$/i, "").trim() || "documento"
   const { client } = resolvePicks(fields, values, picks)
-  const name = client ? (values[client.name] ?? "").trim().replace(/s+/g, " ") : ""
+  const name = client ? (values[client.name] ?? "").trim().replace(/\s+/g, " ") : ""
   return name ? `${document} - ${name}` : document
 }
