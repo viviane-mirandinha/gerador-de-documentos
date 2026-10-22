@@ -9,6 +9,7 @@ import {
   FilePlus2,
   LoaderCircle,
   Send,
+  Undo2,
 } from "lucide-react"
 import Link from "next/link"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
@@ -136,7 +137,9 @@ export function Generator() {
   const [telegramCopied, setTelegramCopied] = useState(false)
   const [telegram, setTelegram] = useState<TelegramStatus | null>(null)
   const [sendingId, setSendingId] = useState<string | null>(null)
-  const [sent, setSent] = useState<{ label: string; chat: string } | null>(null)
+  const [sent, setSent] = useState<{ label: string; chat: string; destination: string; messageId: number } | null>(null)
+  const [undoing, setUndoing] = useState(false)
+  const [undone, setUndone] = useState(false)
 
   const loadFolder = useCallback(async () => {
     try {
@@ -218,6 +221,7 @@ export function Generator() {
     setError(null)
     setConfirmEmpty(false)
     setSent(null)
+    setUndone(false)
     setDone(null)
     if (inputRef.current) inputRef.current.value = ""
   }
@@ -359,6 +363,7 @@ export function Generator() {
     setError(null)
     setDone(null)
     setSent(null)
+    setUndone(false)
     setBusy("sending")
     try {
       const body = sourceBody(source)
@@ -370,13 +375,36 @@ export function Generator() {
         setError(await readError(response))
         return
       }
-      const data = (await response.json()) as { label: string; chat: string }
-      setSent({ label: data.label, chat: data.chat })
+      const data = (await response.json()) as { label: string; chat: string; destination: string; messageId: number }
+      setSent(data)
     } catch {
       setError("Não consegui falar com o servidor local. Ele está rodando?")
     } finally {
       setBusy(null)
       setSendingId(null)
+    }
+  }
+
+  async function undoSend() {
+    if (!sent) return
+    setUndoing(true)
+    setError(null)
+    try {
+      const response = await fetch("/api/telegram/undo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ destination: sent.destination, messageId: sent.messageId }),
+      })
+      if (!response.ok) {
+        setError(await readError(response))
+        return
+      }
+      setUndone(true)
+      setSent(null)
+    } catch {
+      setError("Não consegui falar com o servidor local. Ele está rodando?")
+    } finally {
+      setUndoing(false)
     }
   }
 
@@ -747,6 +775,23 @@ export function Generator() {
                 <AlertDescription>
                   O PDF e a mensagem foram enviados para {sent.chat} (botão {sent.label}).
                 </AlertDescription>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-3"
+                  disabled={undoing}
+                  onClick={() => void undoSend()}
+                >
+                  {undoing ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : <Undo2 data-icon="inline-start" />}
+                  {undoing ? "Apagando…" : "Desfazer envio"}
+                </Button>
+              </Alert>
+            )}
+
+            {undone && (
+              <Alert role="status">
+                <AlertTitle>Envio desfeito</AlertTitle>
+                <AlertDescription>A mensagem foi apagada do chat para todos.</AlertDescription>
               </Alert>
             )}
 
@@ -769,6 +814,7 @@ export function Generator() {
                   onClick={() => {
                     setConfirmEmpty(false)
                     setSent(null)
+                    setUndone(false)
                     setDone(null)
                     setStep(1)
                   }}

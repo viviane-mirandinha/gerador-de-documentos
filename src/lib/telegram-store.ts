@@ -62,3 +62,17 @@ export async function writeDestinations(input: unknown): Promise<Destination[]> 
   await rename(/*turbopackIgnore: true*/ temp, file)
   return destinations
 }
+
+/** Guarda a chave de acesso nova de um destino (achada quando o envio precisou procurar o chat). */
+export async function saveAccessHash(destinationId: string, accessHash: string | undefined): Promise<void> {
+  if (!accessHash) return
+  try {
+    const current = await readDestinations()
+    const target = current.find((d) => d.id === destinationId)
+    if (!target || target.chat.accessHash === accessHash) return
+    target.chat = { ...target.chat, accessHash }
+    await writeDestinations(current)
+  } catch {
+    // Só uma otimização: o envio já deu certo, o próximo apenas procura o chat de novo.
+  }
+}

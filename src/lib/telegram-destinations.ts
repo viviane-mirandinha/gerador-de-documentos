@@ -66,6 +66,11 @@ export interface ChatInfo {
   title: string
   kind: ChatKind
   username?: string
+  /**
+   * Chave de acesso do chat para esta conta (só pessoas e canais/supergrupos). Com ela o envio vai direto,
+   * sem procurar o chat na lista de conversas.
+   */
+  accessHash?: string
 }
 
 /** Um botão de envio: nome, cor e o chat para onde ele manda. */
@@ -84,6 +89,19 @@ function fail(message: string): never {
 }
 
 const KINDS: ChatKind[] = ["user", "group", "channel", "saved"]
+
+/** Valida e limpa um chat vindo da tela. `label` só serve para a mensagem de erro. */
+export function parseChat(chat: Record<string, unknown>, label = "o destino"): ChatInfo {
+  if (typeof chat.id !== "string" || typeof chat.title !== "string" || !KINDS.includes(chat.kind as ChatKind)) {
+    fail("Formato de destinos inválido.")
+  }
+  if (!/^(me|-?\d{1,20})$/.test(chat.id)) fail(`O chat de "${label}" é inválido. Escolha de novo.`)
+  const username =
+    typeof chat.username === "string" && /^[A-Za-z0-9_]{4,32}$/.test(chat.username) ? chat.username : undefined
+  const accessHash =
+    typeof chat.accessHash === "string" && /^-?\d{1,20}$/.test(chat.accessHash) ? chat.accessHash : undefined
+  return { id: chat.id, title: chat.title.trim().slice(0, 200), kind: chat.kind as ChatKind, username, accessHash }
+}
 
 /** Valida e limpa a lista de destinos. Lança `AppError` com mensagem pronta para a tela. */
 export function parseDestinations(input: unknown): Destination[] {
@@ -113,10 +131,7 @@ export function parseDestinations(input: unknown): Destination[] {
     labels.add(labelKey)
 
     if (!(raw.color in DESTINATION_COLORS)) fail(`A cor de "${label}" não é uma das opções.`)
-    if (!KINDS.includes(chat.kind as ChatKind)) fail("Formato de destinos inválido.")
-    if (!/^(me|-?\d{1,20})$/.test(chat.id)) fail(`O chat de "${label}" é inválido. Escolha de novo.`)
-    const username =
-      typeof chat.username === "string" && /^[A-Za-z0-9_]{4,32}$/.test(chat.username) ? chat.username : undefined
+    const parsedChat = parseChat(chat, label)
 
     const rawId = typeof raw.id === "string" && /^[\w-]{1,64}$/.test(raw.id) ? raw.id : globalThis.crypto.randomUUID()
     const id = ids.has(rawId) ? globalThis.crypto.randomUUID() : rawId
@@ -126,7 +141,7 @@ export function parseDestinations(input: unknown): Destination[] {
       id,
       label,
       color: raw.color as DestinationColor,
-      chat: { id: chat.id, title: chat.title.trim().slice(0, 200), kind: chat.kind as ChatKind, username },
+      chat: parsedChat,
     }
   })
 }

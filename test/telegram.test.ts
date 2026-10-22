@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { MAX_CAPTION, parseUsername, readTelegramConfig, sendPdfToTelegram } from "@/lib/telegram"
 import { parseDestinations } from "@/lib/telegram-destinations"
-import { readDestinations, writeDestinations } from "@/lib/telegram-store"
+import { readDestinations, saveAccessHash, writeDestinations } from "@/lib/telegram-store"
 
 describe("configuração do Telegram", () => {
   let dir: string
@@ -55,6 +55,17 @@ describe("configuração do Telegram", () => {
     expect(saved).toHaveLength(2)
     expect(await readDestinations()).toEqual(saved)
   })
+
+  it("guarda a chave de acesso nova só quando ela mudou", async () => {
+    await writeDestinations([
+      { id: "a1", label: "João", color: "azul", chat: { id: "123", title: "João", kind: "user", accessHash: "111" } },
+    ])
+    await saveAccessHash("a1", undefined)
+    await saveAccessHash("nao-existe", "999")
+    expect((await readDestinations())[0].chat.accessHash).toBe("111")
+    await saveAccessHash("a1", "222")
+    expect((await readDestinations())[0].chat.accessHash).toBe("222")
+  })
 })
 
 describe("destinos", () => {
@@ -64,6 +75,13 @@ describe("destinos", () => {
     const [d] = parseDestinations([{ ...ok, label: "  João   Silva " }])
     expect(d.label).toBe("João Silva")
     expect(d.id).toMatch(/^[\w-]+$/)
+  })
+
+  it("mantém a chave de acesso válida e descarta a inválida", () => {
+    const [a] = parseDestinations([{ ...ok, chat: { ...ok.chat, accessHash: "-5551234567890123456" } }])
+    expect(a.chat.accessHash).toBe("-5551234567890123456")
+    const [b] = parseDestinations([{ ...ok, chat: { ...ok.chat, accessHash: "x; drop" } }])
+    expect(b.chat.accessHash).toBeUndefined()
   })
 
   it.each([

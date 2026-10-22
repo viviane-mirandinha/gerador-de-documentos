@@ -4,7 +4,7 @@ import { errorResponse } from "@/lib/api"
 import { AppError } from "@/lib/errors"
 import { buildPdf } from "@/lib/pdf-job"
 import { readTelegramConfig, sendPdfToTelegram } from "@/lib/telegram"
-import { readDestinations } from "@/lib/telegram-store"
+import { readDestinations, saveAccessHash } from "@/lib/telegram-store"
 
 const NO_STORE = { "Cache-Control": "no-store" }
 
@@ -39,8 +39,12 @@ export async function POST(request: Request): Promise<Response> {
       throw new AppError("bad_request", "Esse destino não existe mais. Atualize a página.", 404)
     }
     const { pdf, fileName, telegramText } = await buildPdf(request)
-    await sendPdfToTelegram(config, destination.chat, pdf, fileName, telegramText)
-    return Response.json({ fileName, label: destination.label, chat: destination.chat.title }, { headers: NO_STORE })
+    const sent = await sendPdfToTelegram(config, destination.chat, pdf, fileName, telegramText)
+    await saveAccessHash(destination.id, sent.accessHash)
+    return Response.json(
+      { fileName, label: destination.label, chat: destination.chat.title, destination: destination.id, messageId: sent.messageId },
+      { headers: NO_STORE },
+    )
   } catch (error) {
     return errorResponse(error)
   }

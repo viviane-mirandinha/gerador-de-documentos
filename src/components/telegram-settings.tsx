@@ -1,6 +1,6 @@
 "use client"
 
-import { ArrowDown, ArrowUp, Check, LoaderCircle, Plus, Search, Send, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, Check, FlaskConical, LoaderCircle, Plus, Search, Send, Trash2, Undo2 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -81,6 +81,90 @@ function ButtonPreview({ label, color }: { label: string; color: DestinationColo
       <Send className="size-4" aria-hidden="true" />
       Telegram - {label.trim() || "…"}
     </span>
+  )
+}
+
+/** Manda uma mensagem de teste para o chat e deixa apagá-la em seguida. */
+function TestButton({ chat, label, destination }: { chat: ChatInfo; label: string; destination?: string }) {
+  const [state, setState] = useState<"idle" | "sending" | "sent" | "deleting" | "deleted">("idle")
+  const [messageId, setMessageId] = useState<number | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  async function call(url: string, body: unknown) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(await readError(response))
+    return response
+  }
+
+  async function test() {
+    setState("sending")
+    setError(null)
+    try {
+      const response = await call("/api/telegram/test", { chat, label, destination })
+      setMessageId(((await response.json()) as { messageId: number }).messageId)
+      setState("sent")
+    } catch (e) {
+      setError(e instanceof Error && e.message ? e.message : "Não consegui falar com o servidor local. Ele está rodando?")
+      setState("idle")
+    }
+  }
+
+  async function remove() {
+    if (messageId === null) return
+    setState("deleting")
+    setError(null)
+    try {
+      await call("/api/telegram/undo", { chat, messageId })
+      setState("deleted")
+    } catch (e) {
+      setError(e instanceof Error && e.message ? e.message : "Não consegui falar com o servidor local. Ele está rodando?")
+      setState("sent")
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={state === "sending" || state === "deleting"}
+        onClick={() => void test()}
+      >
+        {state === "sending" ? (
+          <LoaderCircle data-icon="inline-start" className="animate-spin" />
+        ) : (
+          <FlaskConical data-icon="inline-start" />
+        )}
+        {state === "sending" ? "Enviando…" : "Testar"}
+      </Button>
+      {state === "sent" && (
+        <>
+          <span role="status" className="text-xs text-muted-foreground">
+            Mensagem de teste enviada.
+          </span>
+          <Button type="button" variant="ghost" size="sm" onClick={() => void remove()}>
+            <Undo2 data-icon="inline-start" />
+            Apagar teste
+          </Button>
+        </>
+      )}
+      {state === "deleting" && <span className="text-xs text-muted-foreground">Apagando…</span>}
+      {state === "deleted" && (
+        <span role="status" className="text-xs text-muted-foreground">
+          Mensagem de teste apagada.
+        </span>
+      )}
+      {error && (
+        <span role="alert" className="text-xs text-destructive">
+          {error}
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -298,7 +382,10 @@ function NewDestination({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <ButtonPreview label={label} color={color} />
+        <div className="flex flex-wrap items-center gap-3">
+          <ButtonPreview label={label} color={color} />
+          {chat && <TestButton key={chat.id} chat={chat} label={label} />}
+        </div>
         <div className="flex gap-2">
           <Button type="button" variant="ghost" onClick={onCancel}>
             Cancelar
@@ -493,7 +580,10 @@ export function TelegramSettings() {
                       onChange={(color) => update((list) => list.map((r) => (r.id === row.id ? { ...r, color } : r)))}
                     />
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <ButtonPreview label={row.label} color={row.color} />
+                      <div className="flex flex-wrap items-center gap-3">
+                        <ButtonPreview label={row.label} color={row.color} />
+                        <TestButton chat={row.chat} label={row.label} destination={row.id} />
+                      </div>
                       <p className="text-xs text-muted-foreground">
                         Envia para <span className="font-medium text-foreground">{row.chat.title}</span> (
                         {KIND_LABEL[row.chat.kind]}

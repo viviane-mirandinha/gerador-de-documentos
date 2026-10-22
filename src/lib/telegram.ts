@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import path from "node:path"
 // Tudo vem do índice do pacote: importar subcaminhos carrega o GramJS em duas cópias e quebra o instanceof.
-import { client as tgClient, sessions, TelegramClient, utils } from "telegram"
+import { Api, client as tgClient, helpers, sessions, TelegramClient, utils } from "telegram"
 
 import { AppError } from "./errors"
 import type { ChatInfo, ChatKind } from "./telegram-destinations"
@@ -9,6 +9,8 @@ import type { ChatInfo, ChatKind } from "./telegram-destinations"
 /** Limite da legenda de um documento no Telegram. */
 export const MAX_CAPTION = 1024
 const TIMEOUT_MS = 90_000
+/** Pedidos de espera do Telegram até este tempo o GramJS aguarda sozinho e refaz o envio; acima, vira erro. */
+const FLOOD_SLEEP_SECONDS = 45
 
 export interface TelegramConfig {
   apiId: number
@@ -60,7 +62,12 @@ function failure(error: unknown): AppError {
   console.error("[gerador-pdf] telegram", message.slice(0, 60))
   const flood = /FLOOD_WAIT_(\d+)/.exec(message)
   if (flood) {
-    return new AppError("telegram_failed", `O Telegram pediu para esperar ${flood[1]} s antes de tentar de novo.`, 429)
+    const seconds = Number(flood[1])
+    const wait = seconds >= 90 ? `${Math.ceil(seconds / 60)} min` : `${seconds} s`
+    return new AppError("telegram_failed", `O Telegram pediu para esperar ${wait} antes de tentar de novo.`, 429)
+  }
+  if (/MESSAGE_DELETE_FORBIDDEN|MESSAGE_ID_INVALID/.test(message)) {
+    return new AppError("telegram_failed", "Não consegui apagar a mensagem (talvez já tenha sido apagada).", 502)
   }
   if (/AUTH_KEY|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED/.test(message)) {
     return new AppError("telegram_failed", "A sessão do Telegram expirou. Rode `pnpm telegram` para entrar de novo.", 502)
@@ -85,6 +92,7 @@ function withClient<T>(config: TelegramConfig, job: (client: TelegramClient) => 
   const run = queue.then(async () => {
     const client = new TelegramClient(new sessions.StringSession(config.session), config.apiId, config.apiHash, {
       connectionRetries: 2,
+      floodSleepThreshold: FLOOD_SLEEP_SECONDS,
     })
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
@@ -115,6 +123,13 @@ interface DialogLike {
   isUser?: boolean
   isGroup?: boolean
   entity?: { username?: string | null } | null
+  inputEntity?: unknown
+}
+
+/** Chave de acesso de um InputPeer (pessoas e canais têm; grupos comuns e "eu" não). */
+function hashOf(input: unknown): string | undefined {
+  const hash = (input as { accessHash?: unknown } | null | undefined)?.accessHash
+  return hash === undefined || hash === null ? undefined : String(hash)
 }
 
 function dialogKind(d: DialogLike): ChatKind {
@@ -135,6 +150,7 @@ export function listChats(config: TelegramConfig): Promise<ChatInfo[]> {
         title: d.title || d.name || "(sem nome)",
         kind: dialogKind(d),
         username: d.entity?.username || undefined,
+        accessHash: hashOf(d.inputEntity),
       })
     }
     return chats
@@ -168,6 +184,7 @@ export function resolveChat(config: TelegramConfig, query: string): Promise<Chat
       firstName?: string
       lastName?: string
       username?: string
+      accessHash?: unknown
     }
     const kind: ChatKind =
       entity.className === "User" ? "user" : entity.className === "Channel" && !entity.megagroup ? "channel" : "group"
@@ -178,8 +195,81 @@ export function resolveChat(config: TelegramConfig, query: string): Promise<Chat
       title,
       kind,
       username: entity.username || username,
+      accessHash: entity.accessHash === undefined ? undefined : String(entity.accessHash),
     }
   })
+}
+
+
+type Target = Parameters<TelegramClient["sendFile"]>[0]
+
+/** Erros de "esse endereço de chat não vale": o Telegram os devolve antes de criar a mensagem. */
+const STALE_PEER = /PEER_ID_INVALID|CHANNEL_INVALID|CHANNEL_PRIVATE|USER_ID_INVALID|CHAT_ID_INVALID|ACCESS_HASH/
+
+/** Monta o endereço do chat só com o que está guardado (sem consultar a lista de conversas). */
+function directPeer(chat: ChatInfo): Target | undefined {
+  if (chat.id === "me") return "me"
+  const [realId, peerClass] = utils.resolveId(helpers.returnBigInt(chat.id))
+  if (peerClass === Api.PeerChat) return new Api.InputPeerChat({ chatId: realId })
+  if (!chat.accessHash) return undefined
+  const accessHash = helpers.returnBigInt(chat.accessHash)
+  if (peerClass === Api.PeerChannel) return new Api.InputPeerChannel({ channelId: realId, accessHash })
+  return new Api.InputPeerUser({ userId: realId, accessHash })
+}
+
+/** Plano B: acha o chat nas conversas recentes (ou pelo @usuário). */
+async function searchTarget(client: TelegramClient, chat: ChatInfo): Promise<{ target: Target; accessHash?: string }> {
+  const dialogs = await client.getDialogs({ limit: 300 })
+  const found = dialogs.find((d) => String(d.id) === chat.id)?.inputEntity
+  if (found !== undefined) return { target: found as Target, accessHash: hashOf(found) }
+  if (chat.username) return { target: chat.username }
+  throw new AppError(
+    "telegram_failed",
+    `Não achei o chat "${chat.title}". Em Configurações, escolha o destino de novo.`,
+    404,
+  )
+}
+
+/**
+ * Roda `action` no chat: direto, com a chave guardada. Se ela não existir ou o Telegram a recusar,
+ * procura o chat nas conversas e devolve a chave nova (`accessHash`) para ser guardada.
+ */
+async function onChat<T>(
+  client: TelegramClient,
+  chat: ChatInfo,
+  action: (target: Target) => Promise<T>,
+): Promise<{ result: T; accessHash?: string }> {
+  const direct = directPeer(chat)
+  if (direct !== undefined) {
+    try {
+      return { result: await action(direct) }
+    } catch (error) {
+      const message = String((error as { errorMessage?: string })?.errorMessage ?? (error as Error)?.message ?? "")
+      if (!STALE_PEER.test(message)) throw error
+    }
+  }
+  const found = await searchTarget(client, chat)
+  return { result: await action(found.target), accessHash: found.accessHash }
+}
+
+export interface SentMessage {
+  messageId: number
+  /** Chave nova do chat, quando o envio precisou procurá-lo (para guardar no destino). */
+  accessHash?: string
+}
+
+/** Mensagens que este app enviou há pouco: só elas podem ser desfeitas. */
+const UNDO_WINDOW_MS = 60 * 60 * 1000
+const recentlySent = ((globalThis as { __tgSent?: Map<string, number> }).__tgSent ??= new Map<string, number>())
+
+function sentKey(chatId: string, messageId: number): string {
+  return `${chatId}:${messageId}`
+}
+
+function remember(chatId: string, messageId: number): void {
+  const now = Date.now()
+  for (const [key, at] of recentlySent) if (now - at > UNDO_WINDOW_MS) recentlySent.delete(key)
+  recentlySent.set(sentKey(chatId, messageId), now)
 }
 
 /** Envia o PDF como documento, com a legenda, numa única mensagem do usuário para o chat escolhido. */
@@ -189,30 +279,46 @@ export function sendPdfToTelegram(
   pdf: Buffer,
   fileName: string,
   caption: string,
-): Promise<void> {
+): Promise<SentMessage> {
   if (caption.length > MAX_CAPTION) {
     return Promise.reject(
       new AppError("bad_request", `A mensagem passa de ${MAX_CAPTION} caracteres (limite do Telegram para legendas).`),
     )
   }
   return withClient(config, async (client) => {
-    let target: unknown = chat.id === "me" ? "me" : undefined
-    if (target === undefined) {
-      const dialogs = await client.getDialogs({ limit: 300 })
-      target = dialogs.find((d) => String(d.id) === chat.id)?.inputEntity
-      if (target === undefined && chat.username) target = chat.username
-    }
-    if (target === undefined) {
-      throw new AppError(
-        "telegram_failed",
-        `Não achei o chat "${chat.title}". Em Configurações, escolha o destino de novo.`,
-        404,
-      )
-    }
-    await client.sendFile(target as Parameters<TelegramClient["sendFile"]>[0], {
-      file: new tgClient.uploads.CustomFile(fileName, pdf.length, "", pdf),
-      caption,
-      forceDocument: true,
-    })
+    const { result, accessHash } = await onChat(client, chat, (target) =>
+      client.sendFile(target, {
+        file: new tgClient.uploads.CustomFile(fileName, pdf.length, "", pdf),
+        caption,
+        forceDocument: true,
+      }),
+    )
+    remember(chat.id, result.id)
+    return { messageId: result.id, accessHash }
+  })
+}
+
+/** Manda uma mensagem curta de teste, para conferir se o botão chega no chat certo. */
+export function sendTestToTelegram(config: TelegramConfig, chat: ChatInfo, label?: string): Promise<SentMessage> {
+  const name = label?.trim() ? ` "${label.trim()}"` : ""
+  return withClient(config, async (client) => {
+    const { result, accessHash } = await onChat(client, chat, (target) =>
+      client.sendMessage(target, { message: `✅ Teste do Gerador de PDF${name}. Pode apagar esta mensagem.` }),
+    )
+    remember(chat.id, result.id)
+    return { messageId: result.id, accessHash }
+  })
+}
+
+/** Apaga (para todos) uma mensagem que este app enviou há menos de uma hora. */
+export function deleteSentMessage(config: TelegramConfig, chat: ChatInfo, messageId: number): Promise<void> {
+  if (!recentlySent.has(sentKey(chat.id, messageId))) {
+    return Promise.reject(
+      new AppError("bad_request", "Só dá para desfazer envios feitos há menos de uma hora por este app.", 403),
+    )
+  }
+  return withClient(config, async (client) => {
+    await onChat(client, chat, (target) => client.deleteMessages(target, [messageId], { revoke: true }))
+    recentlySent.delete(sentKey(chat.id, messageId))
   })
 }
