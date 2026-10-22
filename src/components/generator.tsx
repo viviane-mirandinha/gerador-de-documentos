@@ -25,6 +25,7 @@ import { autoFillValue } from "@/lib/autofill"
 import { brasiliaDate, brasiliaDateTime, brasiliaLongDate } from "@/lib/brasilia"
 import { buildPdfFileName, buildTelegramText, resolvePicks, type FileNamePicks } from "@/lib/filename"
 import { formatValue } from "@/lib/format"
+import { isNameCaseField, toProperName } from "@/lib/name-case"
 import { presetValues, type Preset } from "@/lib/presets"
 import { DESTINATION_COLORS, type DestinationColor } from "@/lib/telegram-destinations"
 import { cn } from "@/lib/utils"
@@ -140,6 +141,8 @@ export function Generator() {
   const [sent, setSent] = useState<{ label: string; chat: string; destination: string; messageId: number } | null>(null)
   const [undoing, setUndoing] = useState(false)
   const [undone, setUndone] = useState(false)
+  // Nomes digitados em MAIÚSCULAS e convertidos: guarda o original para o botão "RETORNAR PRA MAIÚSCULO".
+  const [caps, setCaps] = useState<Record<string, { original: string; converted: string; reverted: boolean }>>({})
 
   const loadFolder = useCallback(async () => {
     try {
@@ -218,6 +221,7 @@ export function Generator() {
     setSource(null)
     setFields([])
     setValues({})
+    setCaps({})
     setError(null)
     setConfirmEmpty(false)
     setSent(null)
@@ -264,6 +268,7 @@ export function Generator() {
           data.fields.map((f) => [f.name, f.autoFill ? autoFillValue(f.autoFill, now) : ""]),
         ),
       )
+      setCaps({})
       setConfirmEmpty(false)
       setStep(1)
     } catch {
@@ -289,11 +294,40 @@ export function Generator() {
     return result.valid ? result.text : value
   }
 
-  /** Ao sair do campo, aplica a máscara para o usuário já ver o resultado. */
+  /** Nome em MAIÚSCULAS vira "Nome Próprio", exceto se o usuário já pediu para manter assim. */
+  function convertName(field: TemplateField, value: string): string {
+    if (!isNameCaseField(field.name)) return value
+    const kept = caps[field.name]
+    const collapsed = value.trim().replace(/\s+/g, " ")
+    if (kept?.reverted && kept.original === collapsed) return value
+    const proper = toProperName(value)
+    if (proper === null) return value
+    setCaps((current) => ({
+      ...current,
+      [field.name]: { original: collapsed, converted: proper, reverted: false },
+    }))
+    return proper
+  }
+
+  /** Ao sair do campo, aplica a máscara (e a conversão do nome) para o usuário já ver o resultado. */
   function formatOnBlur(field: TemplateField) {
     const value = values[field.name] ?? ""
-    const next = masked(field, value)
+    const next = convertName(field, masked(field, value))
     if (next !== value) setValue(field.name, next)
+  }
+
+  /** Antes de revisar (Enter no campo não dispara o blur): aplica a conversão do nome. */
+  function convertNames() {
+    const next = { ...values }
+    for (const field of fields) next[field.name] = convertName(field, values[field.name] ?? "")
+    setValues(next)
+  }
+
+  function revertToUppercase(name: string) {
+    const entry = caps[name]
+    if (!entry) return
+    setCaps((current) => ({ ...current, [name]: { ...entry, reverted: true } }))
+    setValue(name, entry.original)
   }
 
   async function generate(mode: Mode) {
@@ -561,6 +595,7 @@ export function Generator() {
               onSubmit={(e) => {
                 e.preventDefault()
                 setError(null)
+                convertNames()
                 setStep(2)
               }}
             >
@@ -686,6 +721,18 @@ export function Generator() {
                     ) : (
                       <>
                         {text}
+                        {caps[field.name] && !caps[field.name].reverted && values[field.name] === caps[field.name].converted && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="ml-2 align-middle"
+                            title={`Gerar o documento com ${caps[field.name].original}`}
+                            onClick={() => revertToUppercase(field.name)}
+                          >
+                            RETORNAR PRA MAIÚSCULO
+                          </Button>
+                        )}
                         {invalid && (
                           <span className="mt-0.5 block text-xs text-amber-300">
                             Não está no formato esperado; vai sair exatamente como digitado.
