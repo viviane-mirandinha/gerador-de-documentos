@@ -1,5 +1,15 @@
 "use client"
 
+import {
+  ArrowLeft,
+  Check,
+  ClipboardCopy,
+  Copy,
+  FileDown,
+  FilePlus2,
+  LoaderCircle,
+  Send,
+} from "lucide-react"
 import Link from "next/link"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
@@ -744,9 +754,11 @@ export function Generator() {
                     setStep(1)
                   }}
                 >
+                  <ArrowLeft data-icon="inline-start" />
                   Voltar e editar
                 </Button>
                 <Button variant="ghost" disabled={busy !== null} onClick={reset}>
+                  <FilePlus2 data-icon="inline-start" />
                   Novo modelo
                 </Button>
               </div>
@@ -757,6 +769,7 @@ export function Generator() {
                   title={telegramText}
                   onClick={() => void copyTelegramName()}
                 >
+                  {telegramCopied ? <Check data-icon="inline-start" /> : <ClipboardCopy data-icon="inline-start" />}
                   {telegramCopied ? "Copiado!" : "Copiar nome para Telegram"}
                 </Button>
                 <Button
@@ -772,6 +785,11 @@ export function Generator() {
                     void sendToTelegram()
                   }}
                 >
+                  {busy === "sending" ? (
+                    <LoaderCircle data-icon="inline-start" className="animate-spin" />
+                  ) : (
+                    <Send data-icon="inline-start" />
+                  )}
                   {busy === "sending" ? "Enviando…" : "Enviar para Telegram"}
                 </Button>
                 <Button
@@ -779,6 +797,11 @@ export function Generator() {
                   disabled={busy !== null}
                   onClick={() => onActionClick("copy")}
                 >
+                  {busy === "copying" ? (
+                    <LoaderCircle data-icon="inline-start" className="animate-spin" />
+                  ) : (
+                    <Copy data-icon="inline-start" />
+                  )}
                   {busy === "copying"
                     ? "Copiando…"
                     : confirmEmpty && pendingMode === "copy"
@@ -786,6 +809,11 @@ export function Generator() {
                       : "Copiar PDF"}
                 </Button>
                 <Button disabled={busy !== null} onClick={() => onActionClick("download")}>
+                  {busy === "generating" ? (
+                    <LoaderCircle data-icon="inline-start" className="animate-spin" />
+                  ) : (
+                    <FileDown data-icon="inline-start" />
+                  )}
                   {busy === "generating"
                     ? "Gerando PDF…"
                     : confirmEmpty && pendingMode === "download"
