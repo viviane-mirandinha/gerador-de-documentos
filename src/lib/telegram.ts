@@ -1,8 +1,7 @@
 import { readFile } from "node:fs/promises"
 import path from "node:path"
-import { TelegramClient } from "telegram"
-import { CustomFile } from "telegram/client/uploads"
-import { StringSession } from "telegram/sessions"
+// Tudo vem do índice do pacote: importar subcaminhos carrega o GramJS em duas cópias e quebra o instanceof.
+import { client as tgClient, sessions, TelegramClient } from "telegram"
 
 import { AppError } from "./errors"
 
@@ -91,7 +90,7 @@ export function sendPdfToTelegram(
 }
 
 async function send(config: TelegramConfig, pdf: Buffer, fileName: string, caption: string): Promise<void> {
-  const client = new TelegramClient(new StringSession(config.session), config.apiId, config.apiHash, {
+  const client = new TelegramClient(new sessions.StringSession(config.session), config.apiId, config.apiHash, {
     connectionRetries: 2,
   })
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -113,7 +112,7 @@ async function send(config: TelegramConfig, pdf: Buffer, fileName: string, capti
           )
         }
         await client.sendFile(target as Parameters<TelegramClient["sendFile"]>[0], {
-          file: new CustomFile(fileName, pdf.length, "", pdf),
+          file: new tgClient.uploads.CustomFile(fileName, pdf.length, "", pdf),
           caption,
           forceDocument: true,
         })
