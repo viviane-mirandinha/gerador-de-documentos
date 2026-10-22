@@ -10,6 +10,8 @@ export type ErrorCode =
   | "convert_failed"
   | "clipboard_unavailable"
   | "invalid_presets"
+  | "telegram_not_configured"
+  | "telegram_failed"
   | "internal"
 
 /** Erro com mensagem já pronta para mostrar na tela (sem dados do usuário). */

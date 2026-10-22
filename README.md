@@ -4,6 +4,7 @@ App web **local** e de uso pessoal: você envia um modelo `.docx` com campos `{{
 preenche um formulário e baixa o PDF. Roda só nesta máquina (`127.0.0.1`).
 
 - Protegido por senha (só o hash fica em `config/.idx-7c41e9.dat`; troque com `pnpm senha`). Tudo, páginas e APIs, exige login.
+- Envio opcional para o Telegram (botão "Enviar para Telegram"): usa a SUA conta (API de usuário, GramJS). Configure uma vez com `pnpm telegram`; a sessão fica em `config/.tg-3b8d51.dat` (equivale à conta logada: proteja com BitLocker e não compartilhe). Só nesse botão o PDF sai da máquina.
 - Nada é salvo: sem banco, sem histórico. (Exceção: os valores predefinidos que você cadastra
   em Configurações, num arquivo JSON local.)
 - Modelo e PDF vivem só em uma pasta temporária (criada por geração e apagada ao final, mesmo em erro).

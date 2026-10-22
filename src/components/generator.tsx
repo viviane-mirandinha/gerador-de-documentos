@@ -89,7 +89,7 @@ export function Generator() {
   const [fields, setFields] = useState<TemplateField[]>([])
   const [values, setValues] = useState<Record<string, string>>({})
   const [presets, setPresets] = useState<Preset[]>([])
-  const [busy, setBusy] = useState<"reading" | "generating" | "copying" | null>(null)
+  const [busy, setBusy] = useState<"reading" | "generating" | "copying" | "sending" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [confirmEmpty, setConfirmEmpty] = useState(false)
   const [done, setDone] = useState<{ mode: Mode; name: string } | null>(null)
@@ -118,6 +118,9 @@ export function Generator() {
   const autoPicks = resolvePicks(fields, values)
   const telegramText = source ? buildTelegramText(sourceName(source), fields, values, picks) : ""
   const [telegramCopied, setTelegramCopied] = useState(false)
+  const [telegram, setTelegram] = useState<{ configured: boolean; chat: string | null } | null>(null)
+  const [confirmSend, setConfirmSend] = useState(false)
+  const [sent, setSent] = useState<{ chat: string } | null>(null)
 
   const loadFolder = useCallback(async () => {
     try {
@@ -140,6 +143,22 @@ export function Generator() {
       })
       .catch(() => {
         if (!cancelled) setFolderError(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Descobre se o envio direto para o Telegram está configurado (e para qual chat).
+  useEffect(() => {
+    let cancelled = false
+    fetch("/api/telegram", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error())))
+      .then((data: { configured: boolean; chat: string | null }) => {
+        if (!cancelled) setTelegram(data)
+      })
+      .catch(() => {
+        if (!cancelled) setTelegram({ configured: false, chat: null })
       })
     return () => {
       cancelled = true
@@ -174,6 +193,8 @@ export function Generator() {
     setValues({})
     setError(null)
     setConfirmEmpty(false)
+    setConfirmSend(false)
+    setSent(null)
     setDone(null)
     if (inputRef.current) inputRef.current.value = ""
   }
@@ -306,6 +327,32 @@ export function Generator() {
       setTimeout(() => setTelegramCopied(false), 2500)
     } catch {
       setError("Não consegui copiar o texto. Selecione e copie manualmente.")
+    }
+  }
+
+  async function sendToTelegram() {
+    if (!source) return
+    setError(null)
+    setDone(null)
+    setSent(null)
+    setBusy("sending")
+    try {
+      const body = sourceBody(source)
+      body.append("values", JSON.stringify(values))
+      if (picks.nameField !== undefined) body.append("nameField", picks.nameField ?? "")
+      if (picks.cpfField !== undefined) body.append("cpfField", picks.cpfField ?? "")
+      const response = await fetch("/api/telegram", { method: "POST", body })
+      if (!response.ok) {
+        setError(await readError(response))
+        return
+      }
+      const data = (await response.json()) as { chat: string }
+      setSent({ chat: data.chat })
+      setConfirmSend(false)
+    } catch {
+      setError("Não consegui falar com o servidor local. Ele está rodando?")
+    } finally {
+      setBusy(null)
     }
   }
 
@@ -670,6 +717,43 @@ export function Generator() {
               </div>
             )}
 
+            {confirmSend && telegram?.configured && (
+              <Alert className="border-amber-500/50" role="alertdialog">
+                <AlertTitle>Enviar para o Telegram como você?</AlertTitle>
+                <AlertDescription>
+                  <span className="block">
+                    Chat: <span className="font-medium text-foreground">{telegram.chat}</span>
+                  </span>
+                  <span className="block break-all">
+                    Mensagem: <span className="font-medium text-foreground">{telegramText}</span>
+                  </span>
+                  <span className="block break-all">
+                    Arquivo: <span className="font-mono text-foreground">{pdfName}</span>
+                  </span>
+                  {emptyCount > 0 && (
+                    <span className="block text-amber-300">
+                      {emptyCount === 1 ? "Há 1 campo" : `Há ${emptyCount} campos`} em branco no PDF.
+                    </span>
+                  )}
+                  <span className="mt-2 flex gap-2">
+                    <Button size="sm" disabled={busy !== null} onClick={() => void sendToTelegram()}>
+                      {busy === "sending" ? "Enviando…" : "Enviar agora"}
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setConfirmSend(false)}>
+                      Cancelar
+                    </Button>
+                  </span>
+                </AlertDescription>
+              </Alert>
+            )}
+
+            {sent && (
+              <Alert role="status" className="border-primary/60">
+                <AlertTitle>Enviado para o Telegram</AlertTitle>
+                <AlertDescription>O PDF e a mensagem foram enviados para {sent.chat}.</AlertDescription>
+              </Alert>
+            )}
+
             {done && (
               <Alert role="status" className={cn(done.mode === "copy" && "copy-done border-primary/60")}>
                 <AlertTitle>{done.mode === "copy" ? "PDF copiado" : "PDF gerado"}</AlertTitle>
@@ -688,6 +772,8 @@ export function Generator() {
                   disabled={busy !== null}
                   onClick={() => {
                     setConfirmEmpty(false)
+                    setConfirmSend(false)
+                    setSent(null)
                     setDone(null)
                     setStep(1)
                   }}
@@ -706,6 +792,22 @@ export function Generator() {
                   onClick={() => void copyTelegramName()}
                 >
                   {telegramCopied ? "Copiado!" : "Copiar nome para Telegram"}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={busy !== null || telegram?.configured !== true}
+                  title={
+                    telegram?.configured
+                      ? `Enviar PDF e mensagem para ${telegram.chat}`
+                      : "Configure com: pnpm telegram"
+                  }
+                  onClick={() => {
+                    setSent(null)
+                    setConfirmEmpty(false)
+                    setConfirmSend(true)
+                  }}
+                >
+                  Enviar para Telegram
                 </Button>
                 <Button
                   variant="outline"

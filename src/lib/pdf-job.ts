@@ -1,7 +1,7 @@
 import { readSource } from "./api"
 import { convertDocxToPdf } from "./converter"
 import { AppError } from "./errors"
-import { buildPdfFileName } from "./filename"
+import { buildPdfFileName, buildTelegramText } from "./filename"
 import { renderDocx } from "./template"
 
 function parseValues(raw: FormDataEntryValue | null): Record<string, string> {
@@ -23,7 +23,7 @@ function parseValues(raw: FormDataEntryValue | null): Record<string, string> {
 }
 
 /** Lê o pedido (modelo + valores), preenche e converte. Usado por "baixar" e "copiar". */
-export async function buildPdf(request: Request): Promise<{ pdf: Buffer; fileName: string }> {
+export async function buildPdf(request: Request): Promise<{ pdf: Buffer; fileName: string; telegramText: string }> {
   const { name, bytes, form } = await readSource(request)
   const values = parseValues(form.get("values"))
   const { docx, fields } = renderDocx(bytes, values)
@@ -33,9 +33,11 @@ export async function buildPdf(request: Request): Promise<{ pdf: Buffer; fileNam
     if (typeof raw !== "string") return undefined
     return raw === "" ? null : raw
   }
+  const picks = { nameField: pick("nameField"), cpfField: pick("cpfField") }
   const pdf = await convertDocxToPdf(docx)
-  return { pdf, fileName: buildPdfFileName(name, fields, values, {
-      nameField: pick("nameField"),
-      cpfField: pick("cpfField"),
-    }) }
+  return {
+    pdf,
+    fileName: buildPdfFileName(name, fields, values, picks),
+    telegramText: buildTelegramText(name, fields, values, picks),
+  }
 }
