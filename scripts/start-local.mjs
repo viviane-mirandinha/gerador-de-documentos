@@ -1,5 +1,6 @@
 // Faz o build, sobe o servidor só em 127.0.0.1 e abre o navegador.
 import { execFile, spawn } from "node:child_process"
+import { existsSync } from "node:fs"
 import net from "node:net"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
@@ -49,7 +50,9 @@ function openBrowser(url) {
   })
 }
 
-await run(["build"])
+// No início automático do Windows (GERADOR_SEM_BUILD=1) reaproveita o último build, para subir logo.
+const reuseBuild = process.env.GERADOR_SEM_BUILD === "1" && existsSync(path.join(root, ".next", "BUILD_ID"))
+if (!reuseBuild) await run(["build"])
 
 const server = spawn(process.execPath, [nextBin, "start", "-H", HOST, "-p", String(PORT)], {
   cwd: root,
@@ -61,4 +64,4 @@ server.on("exit", (code) => process.exit(code ?? 0))
 
 await waitForPort()
 console.log(`\nPronto: ${URL} (Ctrl+C para parar)\n`)
-openBrowser(URL)
+if (process.env.GERADOR_NAO_ABRIR !== "1") openBrowser(URL)

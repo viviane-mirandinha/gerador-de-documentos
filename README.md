@@ -80,6 +80,23 @@ Outros comandos: `pnpm check` (lint + tipos + testes), `pnpm test`, `pnpm build`
 A primeira conversão leva alguns segundos a mais (o LibreOffice cria um perfil novo a cada geração,
 para não conflitar com um LibreOffice aberto).
 
+## No dia a dia
+
+- **Prévia:** na revisão, "Ver prévia do PDF" mostra o documento antes de gerar (não conta no histórico).
+- **Último cliente:** depois de gerar, copiar ou enviar, o botão "Preencher com o último cliente" (etapa de
+  preenchimento) repete nome, CPF/CNPJ e endereço em qualquer modelo. Datas, valores e textos não são repetidos.
+- **Favoritos e recentes:** a estrela ao lado de cada modelo o fixa no topo; os últimos usados vêm logo depois.
+- **Rascunho:** o que você digita é guardado no navegador e volta se a página fechar. Some ao gerar o documento
+  ou depois de 7 dias. Fica em texto no armazenamento do navegador desta máquina (limpe os dados do site para apagar).
+- **Histórico:** página `/historico`, em `config/historico.json`. Só data, modelo, cliente e como saiu (baixado,
+  copiado ou botão do Telegram). Guarda os últimos 500.
+- **Saúde:** página `/saude` confere o conversor de PDF, as pastas, a senha e o Telegram, com testes reais
+  ("Testar conversão", "Verificar Telegram") e, se algo falhar, o motivo e como resolver.
+- **Início automático (Windows):** `pnpm inicio:instalar` faz o programa subir sozinho e escondido ao entrar no
+  Windows (abra http://127.0.0.1:3000). Ele reaproveita o último build; depois de atualizar o código, rode
+  `pnpm start:local` uma vez para refazer. `pnpm inicio:remover` desliga; `pnpm inicio:status` mostra se está ligado.
+  A saída do servidor fica em `config/servidor.log`.
+
 ## Pasta de modelos
 
 Coloque seus `.docx` na pasta **`modelos/`** (na raiz do programa). Ao abrir o site, todos os arquivos

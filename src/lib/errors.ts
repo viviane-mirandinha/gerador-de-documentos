@@ -19,6 +19,8 @@ export type ErrorCode =
 export class AppError extends Error {
   readonly code: ErrorCode
   readonly status: number
+  /** Código técnico (ex.: o do Telegram). Só a página de saúde o mostra. */
+  detail?: string
 
   constructor(code: ErrorCode, message: string, status = 400) {
     super(message)

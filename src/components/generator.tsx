@@ -6,10 +6,14 @@ import {
   ClipboardCopy,
   Copy,
   FileDown,
+  Eye,
   FilePlus2,
   LoaderCircle,
   Send,
+  Star,
   Undo2,
+  UserRound,
+  X,
 } from "lucide-react"
 import Link from "next/link"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
@@ -25,6 +29,23 @@ import { autoFillValue } from "@/lib/autofill"
 import { brasiliaDate, brasiliaDateTime, brasiliaLongDate } from "@/lib/brasilia"
 import { buildPdfFileName, buildTelegramText, resolvePicks, type FileNamePicks } from "@/lib/filename"
 import { formatValue } from "@/lib/format"
+import {
+  applicableClientValues,
+  clearDraft,
+  draftValues,
+  getDraft,
+  getFavorites,
+  getLastClient,
+  getRecents,
+  groupTemplates,
+  pickClientValues,
+  pushRecent,
+  saveDraft,
+  saveLastClient,
+  timeAgo,
+  toggleFavorite,
+  type LastClient,
+} from "@/lib/memory"
 import { isNameCaseField, toProperName } from "@/lib/name-case"
 import { presetValues, type Preset } from "@/lib/presets"
 import { DESTINATION_COLORS, type DestinationColor } from "@/lib/telegram-destinations"
@@ -66,6 +87,8 @@ function sourceBody(source: Source): FormData {
   else body.append("template", source.name)
   return body
 }
+
+const GROUP_LABEL = { favoritos: "Favoritos", recentes: "Recentes", outros: "Outros" } as const
 
 const PLACEHOLDERS: Partial<Record<TemplateField["type"], string>> = {
   currency: "1.234,56",
@@ -143,6 +166,15 @@ export function Generator() {
   const [undone, setUndone] = useState(false)
   // Nomes digitados em MAIÚSCULAS e convertidos: guarda o original para o botão "RETORNAR PRA MAIÚSCULO".
   const [caps, setCaps] = useState<Record<string, { original: string; converted: string; reverted: boolean }>>({})
+  // Lembranças do navegador: favoritos, modelos recentes, último cliente e rascunho restaurado.
+  const [favorites, setFavorites] = useState<string[]>([])
+  const [recents, setRecents] = useState<string[]>([])
+  const [lastClient, setLastClient] = useState<LastClient | null>(null)
+  const [restored, setRestored] = useState<number | null>(null)
+  // Prévia do PDF na revisão (URL temporária do navegador; o arquivo não é guardado).
+  const [preview, setPreview] = useState<string | null>(null)
+  const [previewing, setPreviewing] = useState(false)
+  const lastRunValues = useRef<string | null>(null)
 
   const loadFolder = useCallback(async () => {
     try {
@@ -170,6 +202,38 @@ export function Generator() {
       cancelled = true
     }
   }, [])
+
+  // Lê as lembranças do navegador (só existem no cliente).
+  useEffect(() => {
+    let cancelled = false
+    void Promise.resolve().then(() => {
+      if (cancelled) return
+      setFavorites(getFavorites())
+      setRecents(getRecents())
+      setLastClient(getLastClient())
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Guarda o rascunho enquanto o usuário preenche (some ao gerar o documento ou depois de 7 dias).
+  useEffect(() => {
+    if (step !== 1 || !source) return
+    const typed = draftValues(fields, values)
+    // Voltar para editar um documento já gerado não recria o rascunho dele.
+    if (JSON.stringify(typed) === lastRunValues.current) return
+    const timer = setTimeout(() => saveDraft(sourceName(source), typed), 600)
+    return () => clearTimeout(timer)
+  }, [step, source, fields, values])
+
+  // Solta a URL temporária da prévia quando ela muda ou a página fecha.
+  useEffect(
+    () => () => {
+      if (preview) URL.revokeObjectURL(preview)
+    },
+    [preview],
+  )
 
   // Lê os botões de envio do Telegram ao abrir e ao voltar para esta aba (podem ter mudado em Configurações).
   useEffect(() => {
@@ -221,6 +285,8 @@ export function Generator() {
     setSource(null)
     setFields([])
     setValues({})
+    setPreview(null)
+    setRestored(null)
     setCaps({})
     setError(null)
     setConfirmEmpty(false)
@@ -263,9 +329,14 @@ export function Generator() {
       setCpfChoice("auto")
       setFields(data.fields)
       const now = new Date()
+      const draft = getDraft(sourceName(next))
+      setRestored(draft ? draft.savedAt : null)
       setValues(
         Object.fromEntries(
-          data.fields.map((f) => [f.name, f.autoFill ? autoFillValue(f.autoFill, now) : ""]),
+          data.fields.map((f) => [
+            f.name,
+            f.autoFill ? autoFillValue(f.autoFill, now) : (draft?.values[f.name] ?? ""),
+          ]),
         ),
       )
       setCaps({})
@@ -330,6 +401,59 @@ export function Generator() {
     setValue(name, entry.original)
   }
 
+  /** Depois de um documento pronto: lembra o cliente e o modelo e apaga o rascunho. */
+  function rememberRun() {
+    if (!source) return
+    const name = sourceName(source)
+    const client = pickClientValues(fields, values)
+    const nameField = resolvePicks(fields, values, picks).client
+    saveLastClient({ label: nameField ? (values[nameField.name] ?? "").trim() : "", values: client })
+    setLastClient(getLastClient())
+    setRecents(pushRecent(name))
+    clearDraft(name)
+    lastRunValues.current = JSON.stringify(draftValues(fields, values))
+    setRestored(null)
+  }
+
+  function fillLastClient() {
+    if (!lastClient) return
+    const fill = applicableClientValues(fields, lastClient)
+    setValues((current) => ({ ...current, ...fill }))
+    setCaps({})
+    setConfirmEmpty(false)
+  }
+
+  function discardDraft() {
+    if (source) clearDraft(sourceName(source))
+    const now = new Date()
+    setValues(Object.fromEntries(fields.map((f) => [f.name, f.autoFill ? autoFillValue(f.autoFill, now) : ""])))
+    setCaps({})
+    setRestored(null)
+  }
+
+  async function showPreview() {
+    if (!source) return
+    setPreviewing(true)
+    setError(null)
+    try {
+      const body = sourceBody(source)
+      body.append("values", JSON.stringify(values))
+      if (picks.nameField !== undefined) body.append("nameField", picks.nameField ?? "")
+      if (picks.cpfField !== undefined) body.append("cpfField", picks.cpfField ?? "")
+      const response = await fetch("/api/generate?preview=1", { method: "POST", body })
+      if (!response.ok) {
+        setError(await readError(response))
+        return
+      }
+      const blob = new Blob([await response.arrayBuffer()], { type: "application/pdf" })
+      setPreview(URL.createObjectURL(blob))
+    } catch {
+      setError("Não consegui falar com o servidor local. Ele está rodando?")
+    } finally {
+      setPreviewing(false)
+    }
+  }
+
   async function generate(mode: Mode) {
     if (!source) return
     setError(null)
@@ -354,6 +478,7 @@ export function Generator() {
         const data = (await response.json()) as { fileName: string }
         setDone({ mode, name: data.fileName })
         setConfirmEmpty(false)
+        rememberRun()
         return
       }
 
@@ -373,6 +498,7 @@ export function Generator() {
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
       setDone({ mode, name })
       setConfirmEmpty(false)
+      rememberRun()
     } catch {
       setError("Não consegui falar com o servidor local. Ele está rodando?")
     } finally {
@@ -411,6 +537,7 @@ export function Generator() {
       }
       const data = (await response.json()) as { label: string; chat: string; destination: string; messageId: number }
       setSent(data)
+      rememberRun()
     } catch {
       setError("Não consegui falar com o servidor local. Ele está rodando?")
     } finally {
@@ -473,24 +600,50 @@ export function Generator() {
               <span className="font-mono break-all">{folder.dir}</span> e clique em Atualizar.
             </p>
           ) : (
-            <ul className="max-h-[60vh] overflow-y-auto p-1.5">
-              {folder.templates.map((template) => (
-                <li key={template.name}>
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    aria-current={template.name === activeFolderName ? "true" : undefined}
-                    onClick={() => void openSource({ kind: "folder", name: template.name })}
-                    className={cn(
-                      "w-full rounded-md px-2.5 py-2 text-left text-sm break-words transition-colors hover:bg-muted disabled:opacity-50",
-                      template.name === activeFolderName && "bg-muted font-medium",
-                    )}
-                  >
-                    {template.name.replace(/\.docx$/i, "")}
-                  </button>
-                </li>
+            <div className="max-h-[60vh] overflow-y-auto p-1.5">
+              {groupTemplates(folder.templates, favorites, recents).map(({ group, items }, index, all) => (
+                <section key={group} aria-label={GROUP_LABEL[group]} className={cn(index > 0 && "mt-1.5")}>
+                  {all.length > 1 && (
+                    <h3 className="px-2.5 pt-1 pb-0.5 text-xs font-medium text-muted-foreground">{GROUP_LABEL[group]}</h3>
+                  )}
+                  <ul>
+                    {items.map((template) => {
+                      const favorite = favorites.includes(template.name)
+                      const title = template.name.replace(/\.docx$/i, "")
+                      return (
+                        <li key={template.name} className="group flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            disabled={busy !== null}
+                            aria-current={template.name === activeFolderName ? "true" : undefined}
+                            onClick={() => void openSource({ kind: "folder", name: template.name })}
+                            className={cn(
+                              "min-w-0 flex-1 rounded-md px-2.5 py-2 text-left text-sm break-words transition-colors hover:bg-muted disabled:opacity-50",
+                              template.name === activeFolderName && "bg-muted font-medium",
+                            )}
+                          >
+                            {title}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={favorite ? `Tirar ${title} dos favoritos` : `Marcar ${title} como favorito`}
+                            aria-pressed={favorite}
+                            title={favorite ? "Tirar dos favoritos" : "Marcar como favorito"}
+                            onClick={() => setFavorites(toggleFavorite(template.name))}
+                            className={cn(
+                              "rounded-md p-1.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                              favorite ? "text-amber-300 hover:text-amber-200" : "opacity-40 group-hover:opacity-100 focus-visible:opacity-100",
+                            )}
+                          >
+                            <Star className={cn("size-4", favorite && "fill-current")} aria-hidden="true" />
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </section>
               ))}
-            </ul>
+            </div>
           )}
         </div>
       </aside>
@@ -599,6 +752,24 @@ export function Generator() {
                 setStep(2)
               }}
             >
+              {restored !== null && (
+                <Alert role="status">
+                  <AlertTitle>Rascunho restaurado</AlertTitle>
+                  <AlertDescription>
+                    Você tinha começado a preencher este modelo ({timeAgo(restored)}). Os campos digitados voltaram.
+                  </AlertDescription>
+                  <Button type="button" variant="outline" size="sm" className="mt-3" onClick={discardDraft}>
+                    <X data-icon="inline-start" />
+                    Descartar rascunho
+                  </Button>
+                </Alert>
+              )}
+              {lastClient && Object.keys(applicableClientValues(fields, lastClient)).length > 0 && (
+                <Button type="button" variant="outline" onClick={fillLastClient} title="Preenche nome, documentos e endereço">
+                  <UserRound data-icon="inline-start" />
+                  Preencher com o último cliente{lastClient.label ? ` (${lastClient.label})` : ""}
+                </Button>
+              )}
               {fields.map((field, index) => {
                 const id = `campo-${index}`
                 const value = values[field.name] ?? ""
@@ -853,6 +1024,23 @@ export function Generator() {
               </Alert>
             )}
 
+            <div className="space-y-3">
+              {preview ? (
+                <>
+                  <iframe src={preview} title="Prévia do PDF" className="h-[75vh] w-full rounded-lg border bg-white" />
+                  <Button variant="outline" onClick={() => setPreview(null)}>
+                    <X data-icon="inline-start" />
+                    Fechar prévia
+                  </Button>
+                </>
+              ) : (
+                <Button variant="outline" disabled={busy !== null || previewing} onClick={() => void showPreview()}>
+                  {previewing ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : <Eye data-icon="inline-start" />}
+                  {previewing ? "Gerando a prévia…" : "Ver prévia do PDF"}
+                </Button>
+              )}
+            </div>
+
             <div className="flex flex-wrap justify-between gap-2">
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -860,6 +1048,7 @@ export function Generator() {
                   disabled={busy !== null}
                   onClick={() => {
                     setConfirmEmpty(false)
+                    setPreview(null)
                     setSent(null)
                     setUndone(false)
                     setDone(null)

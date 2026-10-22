@@ -3,6 +3,7 @@ import { connection } from "next/server"
 import { errorResponse } from "@/lib/api"
 import { AppError } from "@/lib/errors"
 import { buildPdf } from "@/lib/pdf-job"
+import { recordHistory } from "@/lib/history"
 import { readTelegramConfig, sendPdfToTelegram } from "@/lib/telegram"
 import { readDestinations, saveAccessHash } from "@/lib/telegram-store"
 
@@ -38,9 +39,10 @@ export async function POST(request: Request): Promise<Response> {
     if (!destination) {
       throw new AppError("bad_request", "Esse destino não existe mais. Atualize a página.", 404)
     }
-    const { pdf, fileName, telegramText } = await buildPdf(request)
+    const { pdf, fileName, telegramText, document, client } = await buildPdf(request)
     const sent = await sendPdfToTelegram(config, destination.chat, pdf, fileName, telegramText)
     await saveAccessHash(destination.id, sent.accessHash)
+    await recordHistory({ document, client, action: "telegram", destination: destination.label })
     return Response.json(
       { fileName, label: destination.label, chat: destination.chat.title, destination: destination.id, messageId: sent.messageId },
       { headers: NO_STORE },

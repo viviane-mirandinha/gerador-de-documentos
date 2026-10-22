@@ -103,11 +103,12 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
   return next
 }
 
+/** Converte um .docx em PDF e diz qual programa fez o trabalho. */
+export function convertDocxToPdfWithInfo(docx: Buffer): Promise<{ pdf: Buffer; used: ConverterKind }> {
+  return enqueue(async () => convertWith(docx, await findConverters()))
+}
+
 /** Converte um .docx em PDF: Word se houver, senão LibreOffice, senão erro orientando a instalar. */
-export function convertDocxToPdf(docx: Buffer): Promise<Buffer> {
-  return enqueue(async () => {
-    const converters = await findConverters()
-    const { pdf } = await convertWith(docx, converters)
-    return pdf
-  })
+export async function convertDocxToPdf(docx: Buffer): Promise<Buffer> {
+  return (await convertDocxToPdfWithInfo(docx)).pdf
 }

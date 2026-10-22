@@ -58,6 +58,12 @@ export async function readTelegramConfig(): Promise<TelegramConfig | null> {
 
 function failure(error: unknown): AppError {
   const message = String((error as { errorMessage?: string })?.errorMessage ?? (error as Error)?.message ?? "")
+  const result = classify(message)
+  result.detail = message.slice(0, 120) || undefined
+  return result
+}
+
+function classify(message: string): AppError {
   // Só o código do Telegram vai para o log, nunca o conteúdo.
   console.error("[gerador-pdf] telegram", message.slice(0, 60))
   const flood = /FLOOD_WAIT_(\d+)/.exec(message)
@@ -80,6 +86,13 @@ function failure(error: unknown): AppError {
   }
   if (message === "timeout") {
     return new AppError("telegram_failed", "O Telegram demorou demais para responder. Tente de novo.", 504)
+  }
+  if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|network|Not connected/i.test(message)) {
+    return new AppError(
+      "telegram_failed",
+      "Sem conexão com o Telegram. Confira a internet, VPN ou firewall deste computador.",
+      502,
+    )
   }
   return new AppError("telegram_failed", "Não consegui falar com o Telegram. Tente de novo.", 502)
 }
@@ -320,5 +333,14 @@ export function deleteSentMessage(config: TelegramConfig, chat: ChatInfo, messag
   return withClient(config, async (client) => {
     await onChat(client, chat, (target) => client.deleteMessages(target, [messageId], { revoke: true }))
     recentlySent.delete(sentKey(chat.id, messageId))
+  })
+}
+
+/** Conecta com a sessão guardada e pergunta quem é o usuário: prova que o login ainda vale. */
+export function checkTelegram(config: TelegramConfig): Promise<{ name: string; username?: string }> {
+  return withClient(config, async (client) => {
+    const me = (await client.getMe()) as unknown as { firstName?: string; lastName?: string; username?: string }
+    const name = [me.firstName, me.lastName].filter(Boolean).join(" ") || "(sem nome)"
+    return { name, username: me.username || undefined }
   })
 }
