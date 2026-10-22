@@ -28,13 +28,13 @@ const rl = readline.createInterface({
 
 function ask(question, { hidden = false } = {}) {
   return new Promise((resolve) => {
-    process.stdout.write(question)
-    muted.on = hidden
-    rl.question("", (answer) => {
+    rl.question(question, (answer) => {
       muted.on = false
       if (hidden) process.stdout.write("\n")
       resolve(answer.trim())
     })
+    // A pergunta já foi escrita; só o que for digitado daqui em diante fica oculto.
+    muted.on = hidden
   })
 }
 
@@ -42,7 +42,9 @@ console.log("Pegue o api_id e o api_hash em https://my.telegram.org (API develop
 const apiId = Number(await ask("api_id: "))
 const apiHash = await ask("api_hash: ", { hidden: true })
 if (!Number.isInteger(apiId) || apiId <= 0 || !apiHash) {
-  console.error("api_id/api_hash inválidos.")
+  console.error(
+    "api_id/api_hash inválidos. O api_id é só NÚMEROS (ex.: 1234567); o api_hash é o código longo de letras e números, pedido na pergunta seguinte.",
+  )
   process.exit(1)
 }
 
