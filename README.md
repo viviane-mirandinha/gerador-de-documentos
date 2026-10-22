@@ -82,7 +82,7 @@ para não conflitar com um LibreOffice aberto).
 
 ## No dia a dia
 
-- **Prévia:** na revisão, "Ver prévia do PDF" mostra o documento antes de gerar (não conta no histórico).
+- **Prévia:** ao chegar na revisão, o PDF é gerado sozinho e aparece à direita (em telas largas) ou abaixo, antes de você gerar (não conta no histórico). "Atualizar" gera de novo.
 - **Último cliente:** depois de gerar, copiar ou enviar, o botão "Preencher com o último cliente" (etapa de
   preenchimento) repete nome, CPF/CNPJ e endereço em qualquer modelo. Datas, valores e textos não são repetidos.
 - **Favoritos e recentes:** a estrela ao lado de cada modelo o fixa no topo; os últimos usados vêm logo depois.

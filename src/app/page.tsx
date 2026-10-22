@@ -6,7 +6,7 @@ import { buttonVariants } from "@/components/ui/button"
 
 export default function Home() {
   return (
-    <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:py-12">
+    <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:py-12">
       <header className="mb-8">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">Gerador de PDF</h1>

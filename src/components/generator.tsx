@@ -174,6 +174,9 @@ export function Generator() {
   // Prévia do PDF na revisão (URL temporária do navegador; o arquivo não é guardado).
   const [preview, setPreview] = useState<string | null>(null)
   const [previewing, setPreviewing] = useState(false)
+  const [previewError, setPreviewError] = useState<string | null>(null)
+  // Cada pedido de prévia tem um número; resposta de um pedido antigo (ex.: usuário voltou a editar) é descartada.
+  const previewRun = useRef(0)
   const lastRunValues = useRef<string | null>(null)
 
   const loadFolder = useCallback(async () => {
@@ -285,7 +288,7 @@ export function Generator() {
     setSource(null)
     setFields([])
     setValues({})
-    setPreview(null)
+    dropPreview()
     setRestored(null)
     setCaps({})
     setError(null)
@@ -388,10 +391,11 @@ export function Generator() {
   }
 
   /** Antes de revisar (Enter no campo não dispara o blur): aplica a conversão do nome. */
-  function convertNames() {
+  function convertNames(): Record<string, string> {
     const next = { ...values }
     for (const field of fields) next[field.name] = convertName(field, values[field.name] ?? "")
     setValues(next)
+    return next
   }
 
   function revertToUppercase(name: string) {
@@ -431,26 +435,38 @@ export function Generator() {
     setRestored(null)
   }
 
-  async function showPreview() {
+  /** Descarta a prévia atual e qualquer pedido de prévia em andamento. */
+  function dropPreview() {
+    previewRun.current += 1
+    setPreview(null)
+    setPreviewing(false)
+    setPreviewError(null)
+  }
+
+  /** Gera a prévia do PDF (a revisão a pede sozinha ao abrir). `current` são os valores já convertidos. */
+  async function showPreview(current: Record<string, string> = values) {
     if (!source) return
+    const run = ++previewRun.current
+    setPreview(null)
+    setPreviewError(null)
     setPreviewing(true)
-    setError(null)
     try {
       const body = sourceBody(source)
-      body.append("values", JSON.stringify(values))
+      body.append("values", JSON.stringify(current))
       if (picks.nameField !== undefined) body.append("nameField", picks.nameField ?? "")
       if (picks.cpfField !== undefined) body.append("cpfField", picks.cpfField ?? "")
       const response = await fetch("/api/generate?preview=1", { method: "POST", body })
       if (!response.ok) {
-        setError(await readError(response))
+        const message = await readError(response)
+        if (run === previewRun.current) setPreviewError(message)
         return
       }
       const blob = new Blob([await response.arrayBuffer()], { type: "application/pdf" })
-      setPreview(URL.createObjectURL(blob))
+      if (run === previewRun.current) setPreview(URL.createObjectURL(blob))
     } catch {
-      setError("Não consegui falar com o servidor local. Ele está rodando?")
+      if (run === previewRun.current) setPreviewError("Não consegui falar com o servidor local. Ele está rodando?")
     } finally {
-      setPreviewing(false)
+      if (run === previewRun.current) setPreviewing(false)
     }
   }
 
@@ -748,8 +764,9 @@ export function Generator() {
               onSubmit={(e) => {
                 e.preventDefault()
                 setError(null)
-                convertNames()
+                const converted = convertNames()
                 setStep(2)
+                void showPreview(converted)
               }}
             >
               {restored !== null && (
@@ -867,6 +884,7 @@ export function Generator() {
       )}
 
       {step === 2 && (
+        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_28rem]">
         <Card>
           <CardHeader>
             <CardTitle>3. Revise e gere o PDF</CardTitle>
@@ -1024,23 +1042,6 @@ export function Generator() {
               </Alert>
             )}
 
-            <div className="space-y-3">
-              {preview ? (
-                <>
-                  <iframe src={preview} title="Prévia do PDF" className="h-[75vh] w-full rounded-lg border bg-white" />
-                  <Button variant="outline" onClick={() => setPreview(null)}>
-                    <X data-icon="inline-start" />
-                    Fechar prévia
-                  </Button>
-                </>
-              ) : (
-                <Button variant="outline" disabled={busy !== null || previewing} onClick={() => void showPreview()}>
-                  {previewing ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : <Eye data-icon="inline-start" />}
-                  {previewing ? "Gerando a prévia…" : "Ver prévia do PDF"}
-                </Button>
-              )}
-            </div>
-
             <div className="flex flex-wrap justify-between gap-2">
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -1048,7 +1049,7 @@ export function Generator() {
                   disabled={busy !== null}
                   onClick={() => {
                     setConfirmEmpty(false)
-                    setPreview(null)
+                    dropPreview()
                     setSent(null)
                     setUndone(false)
                     setDone(null)
@@ -1130,6 +1131,44 @@ export function Generator() {
             </div>
           </CardContent>
         </Card>
+
+        <aside aria-label="Prévia do PDF" className="space-y-2 xl:sticky xl:top-6 xl:self-start">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-medium">
+              <Eye className="size-4" aria-hidden="true" />
+              Prévia do PDF
+            </h3>
+            {(preview || previewError) && (
+              <Button variant="ghost" size="sm" disabled={previewing} onClick={() => void showPreview()}>
+                Atualizar
+              </Button>
+            )}
+          </div>
+          {preview ? (
+            <iframe
+              src={preview}
+              title="Prévia do PDF"
+              className="h-[70vh] w-full rounded-lg border bg-white xl:h-[calc(100vh-6rem)]"
+            />
+          ) : (
+            <div className="flex h-[40vh] w-full items-center justify-center rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground xl:h-[calc(100vh-6rem)]">
+              {previewError ? (
+                <div className="space-y-3">
+                  <p className="text-destructive">{previewError}</p>
+                  <Button variant="outline" size="sm" onClick={() => void showPreview()}>
+                    Tentar de novo
+                  </Button>
+                </div>
+              ) : (
+                <span className="flex items-center gap-2">
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                  Gerando a prévia…
+                </span>
+              )}
+            </div>
+          )}
+        </aside>
+        </div>
       )}
       </div>
     </div>
