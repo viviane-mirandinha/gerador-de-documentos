@@ -73,6 +73,8 @@ export async function withTempDir<T>(base: string, fn: (dir: string) => Promise<
   try {
     return await fn(dir)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    // O Word demora um instante para soltar o arquivo depois de fechá-lo (EBUSY): tenta de novo e,
+    // se ainda assim não der, deixa para o sistema limpar a pasta temporária em vez de derrubar o PDF.
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => undefined)
   }
 }

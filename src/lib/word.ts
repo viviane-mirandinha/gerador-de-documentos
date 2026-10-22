@@ -5,6 +5,7 @@ import path from "node:path"
 
 import { AppError } from "./errors"
 import { execWithTimeout, succeeds, withTempDir } from "./exec"
+import { getWordWorker, killWordWorker } from "./word-worker"
 
 const TIMEOUT_MS = 60_000
 
@@ -24,7 +25,7 @@ try {
 } finally {
   if ($doc -ne $null) { try { $doc.Close(0) } catch {} }
   if ($word -ne $null) {
-    try { if ($opened -eq 0 -and $word.Documents.Count -eq 0) { $word.Quit(0) } } catch {}
+    try { if ($opened -eq 0 -and $word.Documents.Count -eq 0) { $word.Quit() } } catch {}
   }
 }
 `
@@ -85,6 +86,23 @@ export async function convertWithWord(docx: Buffer, platform: WordPlatform): Pro
     const input = path.join(dir, "modelo.docx")
     const output = path.join(dir, "modelo.pdf")
     await writeFile(input, docx, { mode: 0o600 })
+
+    if (platform === "win32") {
+      // Caminho rápido: um Word já aberto e esperando (veja word-worker.ts).
+      const worker = await getWordWorker()
+      if (worker) {
+        const outcome = await worker.request(input, output, TIMEOUT_MS)
+        if (outcome === "timeout") {
+          killWordWorker(worker)
+          throw new AppError("convert_timeout", "A conversão pelo Word passou de 60 segundos e foi cancelada.", 504)
+        }
+        const info = await stat(output).catch(() => null)
+        if (outcome === "error" || !info || info.size === 0) throw failed()
+        const pdf = await readFile(output)
+        if (pdf.subarray(0, 4).toString("latin1") !== "%PDF") throw failed()
+        return pdf
+      }
+    }
 
     let result
     if (platform === "win32") {

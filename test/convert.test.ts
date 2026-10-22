@@ -20,7 +20,7 @@ describe.skipIf(converters.length === 0)("conversão real (Word ou LibreOffice)"
     expect(pdf.subarray(0, 5).toString("latin1")).toBe("%PDF-")
     expect(pdf.length).toBeGreaterThan(1000)
 
-    const left = (await readdir(launcher?.tmpBase ?? os.tmpdir())).filter((n) => n.startsWith("gerador-pdf-"))
+    const left = (await readdir(launcher?.tmpBase ?? os.tmpdir())).filter((n) => /^gerador-pdf-[A-Za-z0-9]{6}$/.test(n)) // pastas de conversão (não a do clipboard nem a do worker)
     expect(left).toEqual([])
   }, 120_000)
 

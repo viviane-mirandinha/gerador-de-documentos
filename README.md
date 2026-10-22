@@ -199,3 +199,11 @@ src/lib/format.ts     data, moeda, CPF, CNPJ
 src/components/generator.tsx  a página de 3 etapas
 test/                 Vitest (a conversão real é pulada se não houver LibreOffice)
 ```
+
+## Velocidade da conversão (Windows com Word)
+
+O programa mantém um Word invisível aberto e reaproveita-o (`src/lib/word-worker.ts`): o primeiro PDF paga a
+abertura (cerca de 1,5 s; ela começa assim que você abre um modelo) e os seguintes saem em cerca de 0,2 s.
+O Word fecha sozinho depois de 10 minutos sem uso. O mesmo documento (modelo + valores) pedido de novo
+(prévia, depois baixar, copiar ou enviar) vem de um cache em memória e sai na hora.
+Se o servidor for derrubado de repente, o próximo que subir fecha o Word que ficou sem dono.
