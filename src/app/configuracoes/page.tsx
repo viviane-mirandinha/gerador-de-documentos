@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import Link from "next/link"
 
 import { PresetsSettings } from "@/components/presets-settings"
+import { TelegramSettings } from "@/components/telegram-settings"
 
 export const metadata: Metadata = {
   title: "Configurações · Gerador de PDF",
@@ -19,7 +20,10 @@ export default function Configuracoes() {
           Ficam salvas só nesta máquina, em <span className="font-mono">config/predefinidos.json</span>.
         </p>
       </header>
-      <PresetsSettings />
+      <div className="space-y-6">
+        <PresetsSettings />
+        <TelegramSettings />
+      </div>
     </main>
   )
 }

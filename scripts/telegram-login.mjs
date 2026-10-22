@@ -1,4 +1,5 @@
-// Entra na sua conta do Telegram (API de usuário / MTProto, via GramJS) e escolhe o chat de destino.
+// Entra na sua conta do Telegram (API de usuário / MTProto, via GramJS). Os chats de destino
+// (um botão para cada) são criados em Configurações, no app.
 // Grava a sessão em config/.tg-3b8d51.dat. Essa sessão equivale à sua conta logada: não compartilhe.
 // Uso: pnpm telegram
 import { createRequire } from "node:module"
@@ -56,38 +57,13 @@ await client.start({
   onError: (error) => console.error("Erro:", error.errorMessage ?? error.message),
 })
 
-console.log("\nEntrou. Chats recentes:")
-const dialogs = await client.getDialogs({ limit: 30 })
-console.log("  0) Mensagens salvas (você mesmo)")
-dialogs.forEach((d, i) => console.log(`${String(i + 1).padStart(3)}) ${d.title || d.name || "(sem nome)"}`))
-const choice = await ask("\nNúmero do chat de destino (ou @usuario): ")
-
-let chatId
-let chatTitle
-let username
-if (choice === "0") {
-  chatId = "me"
-  chatTitle = "Mensagens salvas"
-} else if (/^\d+$/.test(choice) && dialogs[Number(choice) - 1]) {
-  const d = dialogs[Number(choice) - 1]
-  chatId = String(d.id)
-  chatTitle = d.title || d.name || chatId
-  username = d.entity?.username || undefined
-} else if (choice.startsWith("@")) {
-  const entity = await client.getEntity(choice)
-  chatId = String(entity.id)
-  chatTitle = entity.title || [entity.firstName, entity.lastName].filter(Boolean).join(" ") || choice
-  username = choice.slice(1)
-} else {
-  console.error("Escolha inválida. Nada foi gravado.")
-  process.exit(1)
-}
+console.log("\nEntrou.")
 
 const session = client.session.save()
 await mkdir(path.dirname(file), { recursive: true })
-await writeFile(file, `${JSON.stringify({ apiId, apiHash, session, chatId, chatTitle, username }, null, 2)}\n`, "utf8")
+await writeFile(file, `${JSON.stringify({ apiId, apiHash, session }, null, 2)}\n`, "utf8")
 await chmod(file, 0o600).catch(() => undefined)
-console.log(`\nPronto. Destino: ${chatTitle}\nSessão gravada em ${file}`)
+console.log(`\nPronto. Sessão gravada em ${file}\nAgora crie os botões de envio em Configurações, no app.`)
 await client.destroy()
 rl.close()
 process.exit(0)

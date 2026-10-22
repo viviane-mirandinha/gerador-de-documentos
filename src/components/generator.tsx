@@ -14,7 +14,7 @@ import Link from "next/link"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -25,12 +25,18 @@ import { brasiliaDate, brasiliaDateTime, brasiliaLongDate } from "@/lib/brasilia
 import { buildPdfFileName, buildTelegramText, resolvePicks, type FileNamePicks } from "@/lib/filename"
 import { formatValue } from "@/lib/format"
 import { presetValues, type Preset } from "@/lib/presets"
+import { DESTINATION_COLORS, type DestinationColor } from "@/lib/telegram-destinations"
 import { cn } from "@/lib/utils"
 
 const MAX_BYTES = 20 * 1024 * 1024
 const STEPS = ["Modelo", "Preencher", "Revisar e gerar"] as const
 
 type Step = 0 | 1 | 2
+
+interface TelegramStatus {
+  configured: boolean
+  destinations: { id: string; label: string; color: DestinationColor; chat: string }[]
+}
 
 type Mode = "download" | "copy"
 
@@ -128,8 +134,9 @@ export function Generator() {
   const autoPicks = resolvePicks(fields, values)
   const telegramText = source ? buildTelegramText(sourceName(source), fields, values, picks) : ""
   const [telegramCopied, setTelegramCopied] = useState(false)
-  const [telegram, setTelegram] = useState<{ configured: boolean; chat: string | null } | null>(null)
-  const [sent, setSent] = useState<{ chat: string } | null>(null)
+  const [telegram, setTelegram] = useState<TelegramStatus | null>(null)
+  const [sendingId, setSendingId] = useState<string | null>(null)
+  const [sent, setSent] = useState<{ label: string; chat: string } | null>(null)
 
   const loadFolder = useCallback(async () => {
     try {
@@ -158,19 +165,27 @@ export function Generator() {
     }
   }, [])
 
-  // Descobre se o envio direto para o Telegram está configurado (e para qual chat).
+  // Lê os botões de envio do Telegram ao abrir e ao voltar para esta aba (podem ter mudado em Configurações).
   useEffect(() => {
     let cancelled = false
-    fetch("/api/telegram", { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error())))
-      .then((data: { configured: boolean; chat: string | null }) => {
-        if (!cancelled) setTelegram(data)
-      })
-      .catch(() => {
-        if (!cancelled) setTelegram({ configured: false, chat: null })
-      })
+    function load() {
+      if (document.visibilityState !== "visible") return
+      fetch("/api/telegram", { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : Promise.reject(new Error())))
+        .then((data: TelegramStatus) => {
+          if (!cancelled) setTelegram(data)
+        })
+        .catch(() => {
+          if (!cancelled) setTelegram((current) => current ?? { configured: false, destinations: [] })
+        })
+    }
+    load()
+    window.addEventListener("focus", load)
+    document.addEventListener("visibilitychange", load)
     return () => {
       cancelled = true
+      window.removeEventListener("focus", load)
+      document.removeEventListener("visibilitychange", load)
     }
   }, [])
 
@@ -338,8 +353,9 @@ export function Generator() {
     }
   }
 
-  async function sendToTelegram() {
+  async function sendToTelegram(destinationId: string) {
     if (!source) return
+    setSendingId(destinationId)
     setError(null)
     setDone(null)
     setSent(null)
@@ -349,17 +365,18 @@ export function Generator() {
       body.append("values", JSON.stringify(values))
       if (picks.nameField !== undefined) body.append("nameField", picks.nameField ?? "")
       if (picks.cpfField !== undefined) body.append("cpfField", picks.cpfField ?? "")
-      const response = await fetch("/api/telegram", { method: "POST", body })
+      const response = await fetch(`/api/telegram?destination=${encodeURIComponent(destinationId)}`, { method: "POST", body })
       if (!response.ok) {
         setError(await readError(response))
         return
       }
-      const data = (await response.json()) as { chat: string }
-      setSent({ chat: data.chat })
+      const data = (await response.json()) as { label: string; chat: string }
+      setSent({ label: data.label, chat: data.chat })
     } catch {
       setError("Não consegui falar com o servidor local. Ele está rodando?")
     } finally {
       setBusy(null)
+      setSendingId(null)
     }
   }
 
@@ -727,7 +744,9 @@ export function Generator() {
             {sent && (
               <Alert role="status" className="border-primary/60">
                 <AlertTitle>Enviado para o Telegram</AlertTitle>
-                <AlertDescription>O PDF e a mensagem foram enviados para {sent.chat}.</AlertDescription>
+                <AlertDescription>
+                  O PDF e a mensagem foram enviados para {sent.chat} (botão {sent.label}).
+                </AlertDescription>
               </Alert>
             )}
 
@@ -772,26 +791,31 @@ export function Generator() {
                   {telegramCopied ? <Check data-icon="inline-start" /> : <ClipboardCopy data-icon="inline-start" />}
                   {telegramCopied ? "Copiado!" : "Copiar nome para Telegram"}
                 </Button>
-                <Button
-                  className="bg-[#229ED9] text-white hover:bg-[#1c8bc0] focus-visible:ring-[#229ED9]/50"
-                  disabled={busy !== null || telegram?.configured !== true}
-                  title={
-                    telegram?.configured
-                      ? `Enviar PDF e mensagem para ${telegram.chat}`
-                      : "Configure com: pnpm telegram"
-                  }
-                  onClick={() => {
-                    setConfirmEmpty(false)
-                    void sendToTelegram()
-                  }}
-                >
-                  {busy === "sending" ? (
-                    <LoaderCircle data-icon="inline-start" className="animate-spin" />
-                  ) : (
+                {telegram?.destinations.map((destination) => (
+                  <Button
+                    key={destination.id}
+                    className={DESTINATION_COLORS[destination.color]?.button ?? DESTINATION_COLORS.azul.button}
+                    disabled={busy !== null}
+                    title={`Enviar PDF e mensagem para ${destination.chat}`}
+                    onClick={() => {
+                      setConfirmEmpty(false)
+                      void sendToTelegram(destination.id)
+                    }}
+                  >
+                    {sendingId === destination.id ? (
+                      <LoaderCircle data-icon="inline-start" className="animate-spin" />
+                    ) : (
+                      <Send data-icon="inline-start" />
+                    )}
+                    {sendingId === destination.id ? "Enviando…" : `Telegram - ${destination.label}`}
+                  </Button>
+                ))}
+                {telegram !== null && telegram.destinations.length === 0 && (
+                  <Link href="/configuracoes" className={buttonVariants({ variant: "outline" })}>
                     <Send data-icon="inline-start" />
-                  )}
-                  {busy === "sending" ? "Enviando…" : "Enviar para Telegram"}
-                </Button>
+                    {telegram.configured ? "Criar botões do Telegram" : "Configurar Telegram"}
+                  </Link>
+                )}
                 <Button
                   variant="outline"
                   disabled={busy !== null}
