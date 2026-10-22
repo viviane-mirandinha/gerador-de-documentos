@@ -119,7 +119,6 @@ export function Generator() {
   const telegramText = source ? buildTelegramText(sourceName(source), fields, values, picks) : ""
   const [telegramCopied, setTelegramCopied] = useState(false)
   const [telegram, setTelegram] = useState<{ configured: boolean; chat: string | null } | null>(null)
-  const [confirmSend, setConfirmSend] = useState(false)
   const [sent, setSent] = useState<{ chat: string } | null>(null)
 
   const loadFolder = useCallback(async () => {
@@ -193,7 +192,6 @@ export function Generator() {
     setValues({})
     setError(null)
     setConfirmEmpty(false)
-    setConfirmSend(false)
     setSent(null)
     setDone(null)
     if (inputRef.current) inputRef.current.value = ""
@@ -348,7 +346,6 @@ export function Generator() {
       }
       const data = (await response.json()) as { chat: string }
       setSent({ chat: data.chat })
-      setConfirmSend(false)
     } catch {
       setError("Não consegui falar com o servidor local. Ele está rodando?")
     } finally {
@@ -717,36 +714,6 @@ export function Generator() {
               </div>
             )}
 
-            {confirmSend && telegram?.configured && (
-              <Alert className="border-amber-500/50" role="alertdialog">
-                <AlertTitle>Enviar para o Telegram como você?</AlertTitle>
-                <AlertDescription>
-                  <span className="block">
-                    Chat: <span className="font-medium text-foreground">{telegram.chat}</span>
-                  </span>
-                  <span className="block break-all">
-                    Mensagem: <span className="font-medium text-foreground">{telegramText}</span>
-                  </span>
-                  <span className="block break-all">
-                    Arquivo: <span className="font-mono text-foreground">{pdfName}</span>
-                  </span>
-                  {emptyCount > 0 && (
-                    <span className="block text-amber-300">
-                      {emptyCount === 1 ? "Há 1 campo" : `Há ${emptyCount} campos`} em branco no PDF.
-                    </span>
-                  )}
-                  <span className="mt-2 flex gap-2">
-                    <Button size="sm" disabled={busy !== null} onClick={() => void sendToTelegram()}>
-                      {busy === "sending" ? "Enviando…" : "Enviar agora"}
-                    </Button>
-                    <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setConfirmSend(false)}>
-                      Cancelar
-                    </Button>
-                  </span>
-                </AlertDescription>
-              </Alert>
-            )}
-
             {sent && (
               <Alert role="status" className="border-primary/60">
                 <AlertTitle>Enviado para o Telegram</AlertTitle>
@@ -772,7 +739,6 @@ export function Generator() {
                   disabled={busy !== null}
                   onClick={() => {
                     setConfirmEmpty(false)
-                    setConfirmSend(false)
                     setSent(null)
                     setDone(null)
                     setStep(1)
@@ -794,7 +760,7 @@ export function Generator() {
                   {telegramCopied ? "Copiado!" : "Copiar nome para Telegram"}
                 </Button>
                 <Button
-                  variant="outline"
+                  className="bg-[#229ED9] text-white hover:bg-[#1c8bc0] focus-visible:ring-[#229ED9]/50"
                   disabled={busy !== null || telegram?.configured !== true}
                   title={
                     telegram?.configured
@@ -802,12 +768,11 @@ export function Generator() {
                       : "Configure com: pnpm telegram"
                   }
                   onClick={() => {
-                    setSent(null)
                     setConfirmEmpty(false)
-                    setConfirmSend(true)
+                    void sendToTelegram()
                   }}
                 >
-                  Enviar para Telegram
+                  {busy === "sending" ? "Enviando…" : "Enviar para Telegram"}
                 </Button>
                 <Button
                   variant="outline"
