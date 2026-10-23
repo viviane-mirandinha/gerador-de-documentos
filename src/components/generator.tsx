@@ -596,8 +596,8 @@ export function Generator() {
   const activeFolderName = source?.kind === "folder" ? source.name : null
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
-      <aside aria-label="Modelos e clientes" className="space-y-4 lg:sticky lg:top-6 lg:self-start">
+    <div className="grid gap-6 lg:grid-cols-[16rem_13rem_minmax(0,1fr)]">
+      <aside aria-label="Modelos da pasta" className="lg:sticky lg:top-6 lg:self-start">
         <div className="rounded-lg border bg-card">
           <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
             <h2 className="text-sm font-medium">Modelos da pasta</h2>
@@ -661,7 +661,9 @@ export function Generator() {
             </div>
           )}
         </div>
+      </aside>
 
+      <aside aria-label="Últimos clientes" className="lg:sticky lg:top-6 lg:self-start">
         <section aria-label="Últimos clientes" className="rounded-lg border bg-card">
           <div className="border-b px-3 py-2">
             <h2 className="text-sm font-medium">Últimos clientes</h2>
@@ -928,7 +930,7 @@ export function Generator() {
       )}
 
       {step === 2 && (
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_28rem]">
+        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <Card>
           <CardHeader>
             <CardTitle>3. Revise e gere o PDF</CardTitle>
