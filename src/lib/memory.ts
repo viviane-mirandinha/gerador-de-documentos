@@ -108,16 +108,64 @@ export function pickClientValues(fields: TemplateField[], values: Record<string,
   return picked
 }
 
-export function getLastClient(): LastClient | null {
-  const data = read<Partial<LastClient> | null>("ultimo-cliente", null)
-  if (!data || typeof data.label !== "string" || typeof data.values !== "object" || data.values === null) return null
-  const values: Record<string, string> = {}
-  for (const [key, value] of Object.entries(data.values)) if (typeof value === "string") values[key] = value
-  return Object.keys(values).length > 0 ? { label: data.label, values } : null
+export const MAX_CLIENTS = 10
+
+/** Quem é o cliente: o CPF/CNPJ (só dígitos), senão o nome. Mesmo cliente em outro modelo = mesma entrada. */
+export function clientKey(client: LastClient): string {
+  for (const value of Object.values(client.values)) {
+    const digits = value.replace(/\D/g, "")
+    if (digits.length === 11 || digits.length === 14) return `doc:${digits}`
+  }
+  return `nome:${client.label.trim().toLocaleLowerCase("pt-BR")}`
 }
 
-export function saveLastClient(client: LastClient): void {
-  if (Object.keys(client.values).length > 0) write("ultimo-cliente", client)
+/** O CPF/CNPJ do cliente, como foi digitado (para mostrar na lista). */
+export function clientDocument(client: LastClient): string | undefined {
+  return Object.values(client.values).find((v) => [11, 14].includes(v.replace(/\D/g, "").length))
+}
+
+/** Põe o cliente no topo da lista (sem repetir) e limita a 10. Dados do mesmo cliente se somam entre modelos. */
+export function upsertClient(list: LastClient[], client: LastClient, max = MAX_CLIENTS): LastClient[] {
+  if (Object.keys(client.values).length === 0) return list
+  const key = clientKey(client)
+  const previous = list.find((c) => clientKey(c) === key)
+  const merged: LastClient = {
+    label: client.label || previous?.label || "",
+    values: { ...previous?.values, ...client.values },
+  }
+  return [merged, ...list.filter((c) => clientKey(c) !== key)].slice(0, max)
+}
+
+function cleanClient(data: unknown): LastClient | null {
+  const item = data as Partial<LastClient> | null
+  if (!item || typeof item.label !== "string" || typeof item.values !== "object" || item.values === null) return null
+  const values: Record<string, string> = {}
+  for (const [key, value] of Object.entries(item.values)) if (typeof value === "string") values[key] = value
+  return Object.keys(values).length > 0 ? { label: item.label, values } : null
+}
+
+/** Os últimos clientes, do mais recente para o mais antigo. Aproveita o "último cliente" da versão anterior. */
+export function getClients(): LastClient[] {
+  const list = read<unknown>("clientes", null)
+  if (Array.isArray(list)) {
+    return list.map(cleanClient).filter((c): c is LastClient => c !== null).slice(0, MAX_CLIENTS)
+  }
+  const old = cleanClient(read<unknown>("ultimo-cliente", null))
+  return old ? [old] : []
+}
+
+/** Registra o cliente usado e devolve a lista nova. */
+export function saveClient(client: LastClient): LastClient[] {
+  const next = upsertClient(getClients(), client)
+  write("clientes", next)
+  return next
+}
+
+export function forgetClient(client: LastClient): LastClient[] {
+  const key = clientKey(client)
+  const next = getClients().filter((c) => clientKey(c) !== key)
+  write("clientes", next)
+  return next
 }
 
 /** Campos do modelo atual que o último cliente consegue preencher. */

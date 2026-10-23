@@ -83,8 +83,11 @@ para não conflitar com um LibreOffice aberto).
 ## No dia a dia
 
 - **Prévia:** ao chegar na revisão, o PDF é gerado sozinho e aparece à direita (em telas largas) ou abaixo, antes de você gerar (não conta no histórico). "Atualizar" gera de novo.
-- **Último cliente:** depois de gerar, copiar ou enviar, o botão "Preencher com o último cliente" (etapa de
-  preenchimento) repete nome, CPF/CNPJ e endereço em qualquer modelo. Datas, valores e textos não são repetidos.
+- **Últimos clientes:** depois de gerar, copiar ou enviar, o cliente entra na lista "Últimos clientes" da lateral
+  (10 no máximo, o mais recente no topo). Na etapa de preenchimento, clicar num deles puxa nome, CPF/CNPJ e
+  endereço para o modelo aberto; o "x" esquece o cliente. O mesmo cliente (mesmo CPF/CNPJ ou nome) não se repete e
+  reúne os dados de modelos diferentes. Datas, valores e textos do documento não são puxados. A lista fica no
+  navegador desta máquina, em texto.
 - **Favoritos e recentes:** a estrela ao lado de cada modelo o fixa no topo; os últimos usados vêm logo depois.
 - **Rascunho:** o que você digita é guardado no navegador e volta se a página fechar. Some ao gerar o documento
   ou depois de 7 dias. Fica em texto no armazenamento do navegador desta máquina (limpe os dados do site para apagar).

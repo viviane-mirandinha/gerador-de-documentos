@@ -12,7 +12,6 @@ import {
   Send,
   Star,
   Undo2,
-  UserRound,
   X,
 } from "lucide-react"
 import Link from "next/link"
@@ -35,13 +34,15 @@ import {
   draftValues,
   getDraft,
   getFavorites,
-  getLastClient,
+  forgetClient,
+  getClients,
+  clientDocument,
   getRecents,
   groupTemplates,
   pickClientValues,
   pushRecent,
   saveDraft,
-  saveLastClient,
+  saveClient,
   timeAgo,
   toggleFavorite,
   type LastClient,
@@ -169,7 +170,7 @@ export function Generator() {
   // Lembranças do navegador: favoritos, modelos recentes, último cliente e rascunho restaurado.
   const [favorites, setFavorites] = useState<string[]>([])
   const [recents, setRecents] = useState<string[]>([])
-  const [lastClient, setLastClient] = useState<LastClient | null>(null)
+  const [clients, setClients] = useState<LastClient[]>([])
   const [restored, setRestored] = useState<number | null>(null)
   // Prévia do PDF na revisão (URL temporária do navegador; o arquivo não é guardado).
   const [preview, setPreview] = useState<string | null>(null)
@@ -213,7 +214,7 @@ export function Generator() {
       if (cancelled) return
       setFavorites(getFavorites())
       setRecents(getRecents())
-      setLastClient(getLastClient())
+      setClients(getClients())
     })
     return () => {
       cancelled = true
@@ -411,17 +412,15 @@ export function Generator() {
     const name = sourceName(source)
     const client = pickClientValues(fields, values)
     const nameField = resolvePicks(fields, values, picks).client
-    saveLastClient({ label: nameField ? (values[nameField.name] ?? "").trim() : "", values: client })
-    setLastClient(getLastClient())
+    setClients(saveClient({ label: nameField ? (values[nameField.name] ?? "").trim() : "", values: client }))
     setRecents(pushRecent(name))
     clearDraft(name)
     lastRunValues.current = JSON.stringify(draftValues(fields, values))
     setRestored(null)
   }
 
-  function fillLastClient() {
-    if (!lastClient) return
-    const fill = applicableClientValues(fields, lastClient)
+  function fillClient(client: LastClient) {
+    const fill = applicableClientValues(fields, client)
     setValues((current) => ({ ...current, ...fill }))
     setCaps({})
     setConfirmEmpty(false)
@@ -598,7 +597,7 @@ export function Generator() {
 
   return (
     <div className="grid gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
-      <aside aria-label="Modelos da pasta" className="lg:sticky lg:top-6 lg:self-start">
+      <aside aria-label="Modelos e clientes" className="space-y-4 lg:sticky lg:top-6 lg:self-start">
         <div className="rounded-lg border bg-card">
           <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
             <h2 className="text-sm font-medium">Modelos da pasta</h2>
@@ -662,6 +661,57 @@ export function Generator() {
             </div>
           )}
         </div>
+
+        <section aria-label="Últimos clientes" className="rounded-lg border bg-card">
+          <div className="border-b px-3 py-2">
+            <h2 className="text-sm font-medium">Últimos clientes</h2>
+          </div>
+          {clients.length === 0 ? (
+            <p className="px-3 py-3 text-sm text-muted-foreground">
+              Os clientes aparecem aqui depois que você gerar, copiar ou enviar um documento.
+            </p>
+          ) : (
+            <>
+              <ul className="max-h-[40vh] overflow-y-auto p-1.5">
+                {clients.map((client) => {
+                  const usable = step === 1 && Object.keys(applicableClientValues(fields, client)).length > 0
+                  const document = clientDocument(client)
+                  const name = client.label || document || "(sem nome)"
+                  return (
+                    <li key={`${client.label}|${document ?? ""}`} className="group flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        disabled={!usable}
+                        onClick={() => fillClient(client)}
+                        title={usable ? "Preencher o modelo com os dados deste cliente" : "Abra um modelo e vá ao preenchimento"}
+                        className="min-w-0 flex-1 rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-muted disabled:opacity-50 disabled:hover:bg-transparent"
+                      >
+                        <span className="block truncate font-medium">{name}</span>
+                        {document && document !== name && (
+                          <span className="block truncate text-xs text-muted-foreground">{document}</span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Esquecer ${name}`}
+                        title="Esquecer este cliente"
+                        onClick={() => setClients(forgetClient(client))}
+                        className="rounded-md p-1.5 text-muted-foreground opacity-40 outline-none group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+              {step !== 1 && (
+                <p className="border-t px-3 py-2 text-xs text-muted-foreground">
+                  Abra um modelo e vá ao preenchimento para puxar os dados de um cliente.
+                </p>
+              )}
+            </>
+          )}
+        </section>
       </aside>
 
       <div className="min-w-0 space-y-6">
@@ -780,12 +830,6 @@ export function Generator() {
                     Descartar rascunho
                   </Button>
                 </Alert>
-              )}
-              {lastClient && Object.keys(applicableClientValues(fields, lastClient)).length > 0 && (
-                <Button type="button" variant="outline" onClick={fillLastClient} title="Preenche nome, documentos e endereço">
-                  <UserRound data-icon="inline-start" />
-                  Preencher com o último cliente{lastClient.label ? ` (${lastClient.label})` : ""}
-                </Button>
               )}
               {fields.map((field, index) => {
                 const id = `campo-${index}`

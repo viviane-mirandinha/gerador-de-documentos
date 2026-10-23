@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest"
 import type { TemplateField } from "@/lib/fields"
 import {
   applicableClientValues,
+  clientDocument,
+  clientKey,
+  upsertClient,
   draftValues,
   groupTemplates,
   isClientField,
@@ -41,6 +44,41 @@ describe("último cliente", () => {
     expect(saved).toEqual({ nome_cliente: "João", cpf_cliente: "123" })
     const other = [field("nome_cliente", "text"), field("rg", "text")]
     expect(applicableClientValues(other, { label: "João", values: saved })).toEqual({ nome_cliente: "João" })
+  })
+})
+
+describe("lista dos últimos clientes", () => {
+  const ana = { label: "Ana", values: { nome_cliente: "Ana", cpf_cliente: "529.982.247-25" } }
+  const beto = { label: "Beto", values: { nome_cliente: "Beto" } }
+
+  it("põe o mais recente no topo, sem repetir o mesmo cliente", () => {
+    const list = upsertClient(upsertClient([], ana), beto)
+    expect(list.map((c) => c.label)).toEqual(["Beto", "Ana"])
+    // Mesmo CPF digitado sem máscara = mesmo cliente.
+    const again = upsertClient(list, { label: "Ana S.", values: { cpf: "52998224725" } })
+    expect(again.map((c) => c.label)).toEqual(["Ana S.", "Beto"])
+  })
+
+  it("soma os dados do mesmo cliente vindos de modelos diferentes", () => {
+    const merged = upsertClient([ana], { label: "Ana", values: { cpf_cliente: "529.982.247-25", rg: "123" } })
+    expect(merged).toHaveLength(1)
+    expect(merged[0].values).toEqual({ nome_cliente: "Ana", cpf_cliente: "529.982.247-25", rg: "123" })
+  })
+
+  it("guarda no máximo 10 e ignora cliente sem dados", () => {
+    let list: ReturnType<typeof upsertClient> = []
+    for (let i = 0; i < 12; i++) list = upsertClient(list, { label: `C${i}`, values: { nome_cliente: `C${i}` } })
+    expect(list).toHaveLength(10)
+    expect(list[0].label).toBe("C11")
+    expect(list.at(-1)?.label).toBe("C2")
+    expect(upsertClient(list, { label: "x", values: {} })).toBe(list)
+  })
+
+  it("identifica por CPF/CNPJ ou, sem ele, pelo nome", () => {
+    expect(clientKey(ana)).toBe("doc:52998224725")
+    expect(clientKey(beto)).toBe("nome:beto")
+    expect(clientDocument(ana)).toBe("529.982.247-25")
+    expect(clientDocument(beto)).toBeUndefined()
   })
 })
 
