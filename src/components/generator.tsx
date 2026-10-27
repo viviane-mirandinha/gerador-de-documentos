@@ -674,7 +674,7 @@ export function Generator() {
             </p>
           ) : (
             <>
-              <ul className="max-h-[40vh] overflow-y-auto p-1.5">
+              <ul className="max-h-[75vh] overflow-y-auto p-1.5">
                 {clients.map((client) => {
                   const usable = step === 1 && Object.keys(applicableClientValues(fields, client)).length > 0
                   const document = clientDocument(client)

@@ -84,7 +84,7 @@ para não conflitar com um LibreOffice aberto).
 
 - **Prévia:** ao chegar na revisão, o PDF é gerado sozinho e aparece à direita (em telas largas) ou abaixo, antes de você gerar (não conta no histórico). "Atualizar" gera de novo.
 - **Últimos clientes:** depois de gerar, copiar ou enviar, o cliente entra na lista "Últimos clientes" da lateral
-  (10 no máximo, o mais recente no topo). Na etapa de preenchimento, clicar num deles puxa nome, CPF/CNPJ e
+  (20 no máximo, o mais recente no topo). Na etapa de preenchimento, clicar num deles puxa nome, CPF/CNPJ e
   endereço para o modelo aberto; o "x" esquece o cliente. O mesmo cliente (mesmo CPF/CNPJ ou nome) não se repete e
   reúne os dados de modelos diferentes. Datas, valores e textos do documento não são puxados. A lista fica no
   navegador desta máquina, em texto.

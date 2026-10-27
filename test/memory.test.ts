@@ -65,11 +65,11 @@ describe("lista dos últimos clientes", () => {
     expect(merged[0].values).toEqual({ nome_cliente: "Ana", cpf_cliente: "529.982.247-25", rg: "123" })
   })
 
-  it("guarda no máximo 10 e ignora cliente sem dados", () => {
+  it("guarda no máximo 20 e ignora cliente sem dados", () => {
     let list: ReturnType<typeof upsertClient> = []
-    for (let i = 0; i < 12; i++) list = upsertClient(list, { label: `C${i}`, values: { nome_cliente: `C${i}` } })
-    expect(list).toHaveLength(10)
-    expect(list[0].label).toBe("C11")
+    for (let i = 0; i < 22; i++) list = upsertClient(list, { label: `C${i}`, values: { nome_cliente: `C${i}` } })
+    expect(list).toHaveLength(20)
+    expect(list[0].label).toBe("C21")
     expect(list.at(-1)?.label).toBe("C2")
     expect(upsertClient(list, { label: "x", values: {} })).toBe(list)
   })

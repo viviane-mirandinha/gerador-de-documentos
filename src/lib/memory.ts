@@ -108,7 +108,7 @@ export function pickClientValues(fields: TemplateField[], values: Record<string,
   return picked
 }
 
-export const MAX_CLIENTS = 10
+export const MAX_CLIENTS = 20
 
 /** Quem é o cliente: o CPF/CNPJ (só dígitos), senão o nome. Mesmo cliente em outro modelo = mesma entrada. */
 export function clientKey(client: LastClient): string {
