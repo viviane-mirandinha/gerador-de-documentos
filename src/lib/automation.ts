@@ -185,7 +185,7 @@ async function generate(config: AutomationConfig, ready: Ready, at: number): Pro
 
 /**
  * Chegou o nome de um agente reconhecido: se há um documento recente (até 1 minuto) com outro agente, refaz o
- * documento do mesmo cliente com este agente e apaga o anterior do chat. Devolve se a mensagem foi usada.
+ * documento do mesmo cliente com este agente, apaga o anterior do chat e só então envia o novo. Devolve se a mensagem foi usada.
  */
 async function correctAgent(config: AutomationConfig, agent: string, arrivedAt: number): Promise<boolean> {
   const doc = state().docs.find((d) => d.agent !== agent && arrivedAt - d.at <= WINDOW_MS && arrivedAt >= d.at)
@@ -195,14 +195,15 @@ async function correctAgent(config: AutomationConfig, agent: string, arrivedAt: 
     const telegram = await readTelegramConfig()
     if (!telegram) throw new AppError("telegram_not_configured", "O Telegram não está configurado.", 503)
     const { templateName, doc: built, pdf } = await produce(config, { name: doc.name, cpf: doc.cpf, agent })
-    // Envia o novo primeiro: se algo falhar, o documento anterior continua no chat.
-    const sent = await sendPdfToTelegram(telegram, doc.chat, pdf, built.fileName, built.caption)
+    // O PDF novo já está pronto. O errado sai do chat ANTES de o novo ser enviado: melhor o chat ficar sem
+    // documento do que com o documento errado.
     try {
       await deleteSentMessage(telegram, doc.chat, doc.messageId)
     } catch (error) {
-      log("warn", `O documento novo foi enviado, mas não consegui apagar o anterior: ${describe(error)}`)
-      await notify(`⚠️ Corrigi o agente do documento de ${doc.name}, mas não consegui apagar o anterior do chat: ${describe(error)}`)
+      log("warn", `Não consegui apagar o documento anterior: ${describe(error)}`)
+      await notify(`⚠️ Não consegui apagar do chat o documento de ${doc.name} com o agente errado (${describe(error)}) Apague-o à mão; o documento corrigido será enviado em seguida.`)
     }
+    const sent = await sendPdfToTelegram(telegram, doc.chat, pdf, built.fileName, built.caption)
     doc.messageId = sent.messageId
     doc.agent = agent
     await recordHistory({
@@ -215,7 +216,7 @@ async function correctAgent(config: AutomationConfig, agent: string, arrivedAt: 
     await rememberAccessHash(config, sent.accessHash)
   } catch (error) {
     log("error", `Não consegui corrigir o agente de ${doc.name}: ${describe(error)}`)
-    await notify(`⚠️ Não consegui corrigir o agente do documento de ${doc.name}: ${describe(error)} O documento anterior foi mantido.`)
+    await notify(`⚠️ Não consegui corrigir o agente do documento de ${doc.name}: ${describe(error)} Confira o chat: o documento anterior pode ter sido apagado.`)
   }
   return true
 }

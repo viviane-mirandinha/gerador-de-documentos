@@ -233,7 +233,8 @@ Termo
 - **Outro agente:** se numa linha aparecer só o nome `Patrícia Costa Ferreira` (qualquer caixa, com ou sem acento;
   é o único nome reconhecido, outros são ignorados), o agente do documento vira esse nome. Se o nome chegar depois de
   o documento já ter sido enviado (até 1 minuto depois), o app gera outro documento do mesmo cliente com esse agente,
-  envia e **apaga o anterior do chat**. Se não conseguir apagar, avisa nas Mensagens salvas.
+  **apaga o anterior do chat primeiro** e só então envia o novo (o chat fica sem documento, nunca com o errado
+  junto). Se não conseguir apagar, avisa nas Mensagens salvas e envia o corrigido assim mesmo.
 - **Mensagens coladas de log:** o começo `[29-Oct-26 10:07 AM] Line 2:` das linhas é ignorado.
 - **Se algo faltar** (nome, CPF inválido...), nada é gerado e o motivo chega nas **Mensagens salvas**, com o prefixo
   `[Gerador]`. Mensagens com esse prefixo, ou que tragam arquivo, nunca disparam nada.

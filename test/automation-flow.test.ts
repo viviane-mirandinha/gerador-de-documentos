@@ -10,6 +10,7 @@ import { makeDocx } from "./helpers/make-docx"
 const sent: { chat: unknown; fileName: string; caption: string }[] = []
 const notices: string[] = []
 const deleted: number[] = []
+const order: string[] = []
 let nextMessageId = 100
 let failDelete = false
 let onMessage: ((m: { chatId: string; id: number; text: string; out: boolean; hasFile: boolean }) => void) | null = null
@@ -25,10 +26,12 @@ vi.mock("@/lib/telegram", async () => {
     stopListening: async () => undefined,
     isListening: () => true,
     sendPdfToTelegram: async (_c: unknown, chat: unknown, _pdf: Buffer, fileName: string, caption: string) => {
+      order.push("enviar")
       sent.push({ chat, fileName, caption })
       return { messageId: nextMessageId++ }
     },
     deleteSentMessage: async (_c: unknown, _chat: unknown, messageId: number) => {
+      order.push("apagar")
       if (failDelete) throw new Error("não deu")
       deleted.push(messageId)
     },
@@ -82,6 +85,7 @@ describe("documento automático (fluxo)", () => {
     sent.length = 0
     notices.length = 0
     deleted.length = 0
+    order.length = 0
     nextMessageId = 100
     failDelete = false
     onMessage = null
@@ -176,6 +180,8 @@ NOTE:`
     expect(sent[0].caption).toBe("confidencialidade - Djalma Isao Makino - Gabriel Carneiro de Oliveira")
     expect(sent[1].caption).toBe("confidencialidade - Djalma Isao Makino - Patrícia Costa Ferreira")
     expect(deleted).toEqual([100]) // o primeiro PDF
+    // O errado sai ANTES de o corrigido ser enviado.
+    expect(order).toEqual(["enviar", "apagar", "enviar"])
     expect(notices).toEqual([])
 
     const { readHistory } = await import("@/lib/history")
@@ -222,7 +228,7 @@ NOTE:`
     }
   })
 
-  it("se não conseguir apagar o anterior, avisa nas Mensagens salvas (o novo já foi enviado)", async () => {
+  it("se não conseguir apagar o anterior, avisa nas Mensagens salvas e envia o corrigido assim mesmo", async () => {
     failDelete = true
     const { startAutomation } = await import("@/lib/automation")
     await startAutomation()
