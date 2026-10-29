@@ -210,3 +210,31 @@ abertura (cerca de 1,5 s; ela começa assim que você abre um modelo) e os segui
 O Word fecha sozinho depois de 10 minutos sem uso. O mesmo documento (modelo + valores) pedido de novo
 (prévia, depois baixar, copiar ou enviar) vem de um cache em memória e sai na hora.
 Se o servidor for derrubado de repente, o próximo que subir fecha o Word que ficou sem dono.
+
+## Documento automático pelo Telegram
+
+Em **Configurações → Documento automático** você escolhe **um chat**. Enquanto o programa está aberto, ele
+escuta esse chat: quando aparece a palavra `termo` ou `confidencialidade` (em qualquer parte da mensagem, ou em
+outra mensagem até 1 minuto antes ou depois) junto com o nome e o CPF do cliente, ele gera o PDF do modelo
+escolhido (padrão: `confidencialidade.docx`) e o envia **nesse mesmo chat**, com a mensagem
+`modelo - cliente - agente`.
+
+```
+NAME: Nome do Cliente
+CPF: 00000000000
+Termo
+```
+
+- **Nome:** o do rótulo `NAME`. Se o `NOTE` tiver o mesmo primeiro nome e um nome mais completo, usa o do `NOTE`.
+  Nome todo em maiúsculas vira "Nome Próprio" (com da/de/do em minúsculas). Sem rótulos, tenta achar uma linha só com o nome.
+- **CPF:** precisa ter os dígitos verificadores corretos. Dois CPFs diferentes na janela = não gera.
+- **Preenchido sozinho:** agente (padrão "Gabriel Carneiro de Oliveira", editável), data por extenso e data e hora
+  (horário de Brasília, de agora). Qualquer outro campo do modelo fica vazio.
+- **Se algo faltar** (nome, CPF inválido...), nada é gerado e o motivo chega nas **Mensagens salvas**, com o prefixo
+  `[Gerador]`. Mensagens com esse prefixo, ou que tragam arquivo, nunca disparam nada.
+- **Segurança:** só o chat escolhido é lido; cada mensagem serve a um pedido só; no máximo 10 documentos em 10 minutos.
+- **Só vale com o programa aberto** (use o início automático do Windows). Mensagens recebidas com ele fechado não são lidas.
+- **Teste sem risco:** escolha "Mensagens salvas" como chat e escreva a mensagem para você mesmo.
+- A escuta usa uma conexão permanente com o Telegram (a mesma dos botões de envio, para o login não ser derrubado).
+  O estado aparece em Configurações e na página Saúde. A leitura é por regras fixas, no seu computador: nenhuma
+  mensagem é enviada a serviços de IA.

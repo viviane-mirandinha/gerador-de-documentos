@@ -1,0 +1,228 @@
+import { toProperName } from "./name-case"
+
+// Leitura dos pedidos automáticos: acha a palavra-chave ("termo" ou "confidencialidade") e os dados do cliente
+// (nome e CPF) nas mensagens de um chat. Tudo por regras fixas: nada é "interpretado", e nada é inventado.
+
+/** A palavra-chave e os dados podem estar em mensagens separadas, com até 1 minuto de diferença. */
+export const WINDOW_MS = 60_000
+
+function fold(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+}
+
+/** "termo" ou "confidencialidade" como palavra inteira, em qualquer lugar do texto. */
+export function hasKeyword(text: string): boolean {
+  return /(^|[^a-z0-9])(termos?|confidencialidade)(?![a-z0-9])/.test(fold(text))
+}
+
+/** CPF com 11 dígitos e dígitos verificadores corretos. */
+export function isValidCpf(digits: string): boolean {
+  if (!/^\d{11}$/.test(digits) || /^(\d)\1{10}$/.test(digits)) return false
+  const check = (n: number) => {
+    let sum = 0
+    for (let i = 0; i < n; i++) sum += Number(digits[i]) * (n + 1 - i)
+    const rest = sum % 11
+    return rest < 2 ? 0 : 11 - rest
+  }
+  return check(9) === Number(digits[9]) && check(10) === Number(digits[10])
+}
+
+// --- uma mensagem ---------------------------------------------------------------
+
+export interface ParsedMessage {
+  /** Valor do rótulo NAME/NOME. */
+  name?: string
+  /** Valor do rótulo NOTE/NOTA/OBS. */
+  note?: string
+  /** Valores do rótulo CPF. */
+  cpfLabeled: string[]
+  /** CPFs soltos, em linhas sem rótulo. */
+  cpfLoose: string[]
+  /** Linhas sem rótulo. */
+  free: string[]
+}
+
+const LABEL = /^\s*([\p{L}][\p{L}\d ]{0,24}?)\s*:\s*(.*?)\s*$/u
+const NAME_LABELS = new Set(["name", "nome", "nome completo", "nome do cliente", "cliente"])
+const NOTE_LABELS = new Set(["note", "nota", "obs", "observacao", "observacoes"])
+const CPF_LABELS = new Set(["cpf"])
+
+export function parseMessage(text: string): ParsedMessage {
+  const out: ParsedMessage = { cpfLabeled: [], cpfLoose: [], free: [] }
+  for (const line of text.split(/\r?\n/)) {
+    const match = LABEL.exec(line)
+    if (match) {
+      const label = fold(match[1]).trim()
+      const value = match[2]
+      if (NAME_LABELS.has(label)) out.name ??= value
+      else if (NOTE_LABELS.has(label)) out.note ??= value
+      else if (CPF_LABELS.has(label)) {
+        if (value) out.cpfLabeled.push(value)
+      }
+      // Outros rótulos (Location, Age, Ph, Line 1 number...) não interessam.
+      continue
+    }
+    out.free.push(line)
+  }
+  for (const line of out.free) {
+    for (const found of line.matchAll(/(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)/g)) out.cpfLoose.push(found[0])
+  }
+  return out
+}
+
+// --- nome -------------------------------------------------------------------------
+
+/** Só letras, espaço, hífen, apóstrofo e ponto. Sem exigir sobrenome. */
+function cleanWords(value: string | undefined): string | null {
+  if (!value) return null
+  const text = value.trim().replace(/\s+/g, " ")
+  if (text.length < 2 || text.length > 80) return null
+  return /^[\p{L}][\p{L}'’.\- ]*$/u.test(text) ? text : null
+}
+
+const FILLER = new Set([
+  "termo", "termos", "confidencialidade", "de", "do", "da", "dos", "das", "para", "pra", "o", "a", "cliente",
+  "nome", "completo", "cpf", "por", "favor", "pfv", "segue", "seguem", "dados",
+])
+const GREETINGS = new Set(["bom", "boa", "dia", "tarde", "noite", "oi", "ola", "obrigado", "obrigada", "valeu", "ok"])
+
+/** Sem rótulo NAME: tenta uma linha que seja só um nome (depois de tirar números e palavras de enchimento). */
+function freeName(lines: string[]): string | null {
+  for (const line of lines) {
+    const words = line.replace(/\d[\d.\-/]*/g, " ").split(/\s+/).filter(Boolean)
+    while (words.length > 0 && FILLER.has(fold(words[0]))) words.shift()
+    while (words.length > 0 && FILLER.has(fold(words[words.length - 1]))) words.pop()
+    const name = cleanWords(words.join(" "))
+    if (name && name.split(" ").length >= 2 && !words.some((w) => GREETINGS.has(fold(w)))) return name
+  }
+  return null
+}
+
+const firstName = (name: string) => fold(name.split(" ")[0])
+const wordCount = (name: string) => name.split(" ").length
+
+// --- cliente ----------------------------------------------------------------------
+
+export interface Extracted {
+  name?: string
+  /** Só os 11 dígitos. */
+  cpf?: string
+  /** O que impediu de montar o pedido, em português. */
+  problems: string[]
+}
+
+/**
+ * Tira nome e CPF do texto das mensagens (em ordem).
+ * Nome: o do rótulo NAME; se o NOTE trouxer um nome mais completo com o MESMO primeiro nome, usa o do NOTE.
+ */
+export function extractClient(texts: string[]): Extracted {
+  const parsed = texts.map(parseMessage)
+  const problems: string[] = []
+
+  // nome
+  const nameRaw = parsed.map((p) => p.name).find((v) => v)
+  const noteRaw = parsed.map((p) => p.note).find((v) => v)
+  const labeled = cleanWords(nameRaw)
+  const note = cleanWords(noteRaw)
+  let name = labeled ?? (nameRaw ? null : freeName(parsed.flatMap((p) => p.free)))
+  if (nameRaw && !labeled) problems.push(`O nome informado ("${nameRaw.slice(0, 40)}") tem caracteres que não são de um nome.`)
+  if (name && note && labeled && firstName(note) === firstName(name) && wordCount(note) > wordCount(name)) name = note
+  if (!name && !nameRaw) problems.push("Não achei o nome do cliente (use NAME: Nome Completo).")
+  if (name && wordCount(name) < 2) {
+    problems.push(`O nome "${name}" está incompleto (precisa de nome e sobrenome).`)
+    name = null
+  }
+
+  // CPF
+  const labeledCpf = parsed.flatMap((p) => p.cpfLabeled)
+  const raw = labeledCpf.length > 0 ? labeledCpf : parsed.flatMap((p) => p.cpfLoose)
+  const digits = [...new Set(raw.map((v) => v.replace(/\D/g, "")))]
+  let cpf: string | undefined
+  if (digits.length === 0) problems.push("Não achei o CPF (use CPF: 00000000000).")
+  else if (digits.length > 1) problems.push("Há mais de um CPF nas mensagens; não sei qual usar.")
+  else if (digits[0].length !== 11) problems.push("O CPF precisa ter 11 dígitos.")
+  else if (!isValidCpf(digits[0])) problems.push("O CPF informado é inválido (os dígitos verificadores não conferem).")
+  else cpf = digits[0]
+
+  return { name: name ? (toProperName(name) ?? name) : undefined, cpf, problems }
+}
+
+// --- janela de 1 minuto -------------------------------------------------------------
+
+export interface Msg {
+  /** Id da mensagem no chat. */
+  id: number
+  /** Quando chegou (ms). */
+  at: number
+  text: string
+}
+
+export interface Ready {
+  triggerId: number
+  name: string
+  cpf: string
+}
+
+export interface Failure {
+  triggerId: number
+  problems: string[]
+}
+
+const byTime = (a: Msg, b: Msg) => a.at - b.at || a.id - b.id
+
+/**
+ * Acompanha as mensagens de UM chat. Um pedido nasce quando aparece a palavra-chave; os dados podem estar na
+ * mesma mensagem ou em outras até 1 minuto antes ou depois. Cada mensagem só serve a um pedido.
+ */
+export class RequestTracker {
+  private msgs: Msg[] = []
+  private used = new Set<number>()
+  private reported = new Set<number>()
+
+  constructor(private readonly windowMs = WINDOW_MS) {}
+
+  /** Registra a mensagem e devolve um pedido pronto, se com ela já dá para gerar o documento. */
+  add(msg: Msg): Ready | null {
+    this.msgs.push(msg)
+    this.prune(msg.at)
+    for (const trigger of this.pending()) {
+      const extracted = extractClient(this.windowOf(trigger).map((m) => m.text))
+      if (extracted.name && extracted.cpf) {
+        for (const m of this.windowOf(trigger)) this.used.add(m.id)
+        return { triggerId: trigger.id, name: extracted.name, cpf: extracted.cpf }
+      }
+    }
+    return null
+  }
+
+  /** Pedidos cuja janela de 1 minuto acabou sem dados completos (cada um é devolvido uma vez só). */
+  sweep(now: number): Failure[] {
+    const failures: Failure[] = []
+    for (const trigger of this.pending()) {
+      if (now - trigger.at <= this.windowMs) continue
+      const { problems } = extractClient(this.windowOf(trigger).map((m) => m.text))
+      this.reported.add(trigger.id)
+      failures.push({ triggerId: trigger.id, problems: problems.length > 0 ? problems : ["Dados incompletos."] })
+    }
+    this.prune(now)
+    return failures
+  }
+
+  private pending(): Msg[] {
+    return this.msgs.filter((m) => !this.used.has(m.id) && !this.reported.has(m.id) && hasKeyword(m.text)).sort(byTime)
+  }
+
+  private windowOf(trigger: Msg): Msg[] {
+    return this.msgs.filter((m) => !this.used.has(m.id) && Math.abs(m.at - trigger.at) <= this.windowMs).sort(byTime)
+  }
+
+  private prune(now: number): void {
+    const limit = now - this.windowMs * 3
+    this.msgs = this.msgs.filter((m) => m.at >= limit)
+    const alive = new Set(this.msgs.map((m) => m.id))
+    for (const set of [this.used, this.reported]) for (const id of set) if (!alive.has(id)) set.delete(id)
+  }
+}

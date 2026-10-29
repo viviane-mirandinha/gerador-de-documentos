@@ -98,20 +98,34 @@ function classify(message: string): AppError {
 }
 
 // Uma conexão por vez: evita sessões abertas em paralelo e rajadas que o Telegram limita.
-let queue: Promise<unknown> = Promise.resolve()
+// O estado fica no globalThis porque o Next empacota o servidor em partes e o mesmo módulo pode existir em mais de uma.
+interface Shared {
+  client: TelegramClient
+  session: string
+  ownId: string
+  handler: (update: unknown) => void
+}
+const globals = globalThis as typeof globalThis & { __tgQueue?: Promise<unknown>; __tgShared?: Shared }
 
-/** Abre a conexão da sessão, roda `job` e fecha (com limite de tempo). */
+/**
+ * Abre a conexão da sessão, roda `job` e fecha (com limite de tempo).
+ * Com a escuta do documento automático ligada, usa a conexão permanente dela: duas conexões da mesma sessão
+ * ao mesmo tempo fazem o Telegram derrubar o login.
+ */
 function withClient<T>(config: TelegramConfig, job: (client: TelegramClient) => Promise<T>): Promise<T> {
-  const run = queue.then(async () => {
-    const client = new TelegramClient(new sessions.StringSession(config.session), config.apiId, config.apiHash, {
-      connectionRetries: 2,
-      floodSleepThreshold: FLOOD_SLEEP_SECONDS,
-    })
+  const run = (globals.__tgQueue ?? Promise.resolve()).then(async () => {
+    const live = globals.__tgShared?.session === config.session ? globals.__tgShared : undefined
+    const client =
+      live?.client ??
+      new TelegramClient(new sessions.StringSession(config.session), config.apiId, config.apiHash, {
+        connectionRetries: 2,
+        floodSleepThreshold: FLOOD_SLEEP_SECONDS,
+      })
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       return await Promise.race([
         (async () => {
-          await client.connect()
+          if (!live || !client.connected) await client.connect()
           return await job(client)
         })(),
         new Promise<never>((_, reject) => {
@@ -122,11 +136,113 @@ function withClient<T>(config: TelegramConfig, job: (client: TelegramClient) => 
       throw error instanceof AppError ? error : failure(error)
     } finally {
       clearTimeout(timer)
-      await client.destroy().catch(() => undefined)
+      if (!live) await client.destroy().catch(() => undefined)
     }
   })
-  queue = run.catch(() => undefined)
+  globals.__tgQueue = run.catch(() => undefined)
   return run
+}
+
+// --- escuta de mensagens (documento automático) ---------------------------------
+
+export interface IncomingMessage {
+  /** Id do chat no formato do Telegram ("me" não é usado aqui: as Mensagens salvas chegam com o id do próprio usuário). */
+  chatId: string
+  id: number
+  text: string
+  /** Enviada por você (e não recebida). */
+  out: boolean
+  /** Traz documento ou foto (as mensagens que este app envia são assim e não devem disparar nada). */
+  hasFile: boolean
+}
+
+function toIncoming(update: unknown): IncomingMessage | null {
+  const u = update as {
+    className?: string
+    message?: unknown
+    id?: number
+    userId?: unknown
+    chatId?: unknown
+    out?: boolean
+  } | null
+  switch (u?.className) {
+    case "UpdateNewMessage":
+    case "UpdateNewChannelMessage": {
+      const m = u.message as {
+        className?: string
+        id: number
+        message?: string
+        out?: boolean
+        peerId?: Parameters<typeof utils.getPeerId>[0]
+        media?: { className?: string } | null
+      }
+      if (m?.className !== "Message" || !m.peerId) return null
+      const media = m.media?.className
+      return {
+        chatId: String(utils.getPeerId(m.peerId)),
+        id: m.id,
+        text: m.message ?? "",
+        out: m.out === true,
+        hasFile: media === "MessageMediaDocument" || media === "MessageMediaPhoto",
+      }
+    }
+    case "UpdateShortMessage":
+      return { chatId: String(u.userId), id: Number(u.id), text: String((u as { message?: string }).message ?? ""), out: u.out === true, hasFile: false }
+    case "UpdateShortChatMessage":
+      return { chatId: `-${String(u.chatId)}`, id: Number(u.id), text: String((u as { message?: string }).message ?? ""), out: u.out === true, hasFile: false }
+    default:
+      return null
+  }
+}
+
+/**
+ * Abre a conexão permanente e passa cada mensagem de texto recebida ou enviada para `onMessage`.
+ * Devolve o id do próprio usuário (para reconhecer as Mensagens salvas).
+ */
+export async function startListening(config: TelegramConfig, onMessage: (message: IncomingMessage) => void): Promise<string> {
+  await stopListening()
+  const client = new TelegramClient(new sessions.StringSession(config.session), config.apiId, config.apiHash, {
+    connectionRetries: 5,
+    floodSleepThreshold: FLOOD_SLEEP_SECONDS,
+  })
+  try {
+    await client.connect()
+    // Confirma o login e faz o Telegram começar a entregar as mensagens novas.
+    const me = (await client.getMe()) as unknown as { id?: unknown }
+    const ownId = String(me.id)
+    const handler = (update: unknown) => {
+      const message = toIncoming(update)
+      if (message) onMessage(message)
+    }
+    client.addEventHandler(handler)
+    globals.__tgShared = { client, session: config.session, ownId, handler }
+    return ownId
+  } catch (error) {
+    await client.destroy().catch(() => undefined)
+    throw error instanceof AppError ? error : failure(error)
+  }
+}
+
+export async function stopListening(): Promise<void> {
+  const shared = globals.__tgShared
+  globals.__tgShared = undefined
+  if (!shared) return
+  // Espera o que estiver em andamento (ex.: um envio) antes de fechar.
+  await (globals.__tgQueue ?? Promise.resolve()).catch(() => undefined)
+  await shared.client.destroy().catch(() => undefined)
+}
+
+/** A conexão permanente está de pé? */
+export function isListening(): boolean {
+  return globals.__tgShared?.client.connected === true
+}
+
+/** Manda uma mensagem de texto para o chat (usado nos avisos do documento automático). */
+export function sendTextToTelegram(config: TelegramConfig, chat: ChatInfo, message: string): Promise<SentMessage> {
+  return withClient(config, async (client) => {
+    const { result, accessHash } = await onChat(client, chat, (target) => client.sendMessage(target, { message }))
+    return { messageId: result.id, accessHash }
+  })
 }
 
 interface DialogLike {

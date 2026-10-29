@@ -4,6 +4,8 @@ import path from "node:path"
 import PizZip from "pizzip"
 
 import { readAuth } from "./auth"
+import { automationStatus } from "./automation"
+import { readAutomation } from "./automation-config"
 import { convertDocxToPdfWithInfo, findConverters } from "./converter"
 import { AppError } from "./errors"
 import { checkTelegram, readTelegramConfig } from "./telegram"
@@ -13,7 +15,7 @@ import { listTemplates, templatesDir } from "./templates-dir"
 export type HealthStatus = "ok" | "warn" | "error"
 
 export interface HealthCheck {
-  id: "pdf" | "templates" | "config" | "password" | "telegram"
+  id: "pdf" | "templates" | "config" | "password" | "telegram" | "automation"
   title: string
   status: HealthStatus
   /** Uma linha: o que está acontecendo. */
@@ -184,9 +186,53 @@ async function checkTelegramConfigured(): Promise<HealthCheck> {
   }
 }
 
+async function checkAutomation(): Promise<HealthCheck> {
+  const title = "Documento automático"
+  const config = await readAutomation()
+  if (!config.enabled) {
+    return { id: "automation", title, status: "ok", summary: "Desligado (Configurações → Documento automático)." }
+  }
+  const { status, detail, events } = automationStatus()
+  const last = events.find((e) => e.level !== "ok")
+  if (status === "listening" && !detail) {
+    return {
+      id: "automation",
+      title,
+      status: "ok",
+      summary: `Escutando "${config.chat?.title ?? "?"}".`,
+      detail: last ? `Último aviso: ${last.text}` : undefined,
+    }
+  }
+  if (status === "error") {
+    return {
+      id: "automation",
+      title,
+      status: "error",
+      summary: "A escuta do Telegram não está funcionando.",
+      detail,
+      fix: "Confira a internet e o login do Telegram (página de saúde → Verificar Telegram). O app tenta reconectar sozinho a cada minuto; ao salvar as configurações ele tenta na hora.",
+    }
+  }
+  return {
+    id: "automation",
+    title,
+    status: "warn",
+    summary: status === "off" ? "Ligado nas configurações, mas a escuta ainda não começou." : "Conectando ao Telegram…",
+    detail,
+    fix: status === "off" ? "Reinicie o programa ou salve as configurações do documento automático de novo." : undefined,
+  }
+}
+
 /** Verificações rápidas (sem abrir o Word nem a rede). */
 export async function quickChecks(): Promise<HealthCheck[]> {
-  return Promise.all([checkConverters(), checkTemplates(), checkConfig(), checkPassword(), checkTelegramConfigured()])
+  return Promise.all([
+    checkConverters(),
+    checkTemplates(),
+    checkConfig(),
+    checkPassword(),
+    checkTelegramConfigured(),
+    checkAutomation(),
+  ])
 }
 
 /** Um .docx mínimo, só com um parágrafo, para testar a conversão de ponta a ponta. */

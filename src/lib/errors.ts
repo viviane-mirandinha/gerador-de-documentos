@@ -13,6 +13,7 @@ export type ErrorCode =
   | "telegram_not_configured"
   | "telegram_failed"
   | "invalid_destinations"
+  | "invalid_automation"
   | "internal"
 
 /** Erro com mensagem já pronta para mostrar na tela (sem dados do usuário). */

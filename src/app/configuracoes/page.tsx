@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 import Link from "next/link"
 
+import { AutomationSettings } from "@/components/automation-settings"
 import { PresetsSettings } from "@/components/presets-settings"
 import { TelegramSettings } from "@/components/telegram-settings"
 
@@ -23,6 +24,7 @@ export default function Configuracoes() {
       <div className="space-y-6">
         <PresetsSettings />
         <TelegramSettings />
+        <AutomationSettings />
       </div>
     </main>
   )
