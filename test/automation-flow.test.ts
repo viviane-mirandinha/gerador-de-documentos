@@ -9,6 +9,9 @@ import { makeDocx } from "./helpers/make-docx"
 // simulações; o resto (leitura da mensagem, modelo, preenchimento, histórico) é o código de verdade.
 const sent: { chat: unknown; fileName: string; caption: string }[] = []
 const notices: string[] = []
+const deleted: number[] = []
+let nextMessageId = 100
+let failDelete = false
 let onMessage: ((m: { chatId: string; id: number; text: string; out: boolean; hasFile: boolean }) => void) | null = null
 
 vi.mock("@/lib/telegram", async () => {
@@ -23,7 +26,11 @@ vi.mock("@/lib/telegram", async () => {
     isListening: () => true,
     sendPdfToTelegram: async (_c: unknown, chat: unknown, _pdf: Buffer, fileName: string, caption: string) => {
       sent.push({ chat, fileName, caption })
-      return { messageId: 1 }
+      return { messageId: nextMessageId++ }
+    },
+    deleteSentMessage: async (_c: unknown, _chat: unknown, messageId: number) => {
+      if (failDelete) throw new Error("não deu")
+      deleted.push(messageId)
     },
     sendTextToTelegram: async (_c: unknown, _chat: unknown, text: string) => {
       notices.push(text)
@@ -74,6 +81,9 @@ describe("documento automático (fluxo)", () => {
     })
     sent.length = 0
     notices.length = 0
+    deleted.length = 0
+    nextMessageId = 100
+    failDelete = false
     onMessage = null
     // O estado do módulo mora no globalThis: zera entre os testes.
     delete (globalThis as { __automation?: unknown }).__automation
@@ -144,6 +154,84 @@ describe("documento automático (fluxo)", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  const LOG = `[29-Oct-26 10:07 AM] Line 2: NAME: Djalma Isao Makino
+CPF : 52998224725
+Location:
+Age: 18021966
+Ph: 011989659778
+Line 1 number: 203102
+NOTE:`
+
+  it("agente chega depois do documento: refaz com o agente, do mesmo cliente, e apaga o anterior", async () => {
+    const { startAutomation } = await import("@/lib/automation")
+    await startAutomation()
+    onMessage?.({ chatId: "-1001234", id: 1, text: LOG, out: false, hasFile: false })
+    onMessage?.({ chatId: "-1001234", id: 2, text: "[29-Oct-26 10:07 AM] Line 2: Termo", out: false, hasFile: false })
+    onMessage?.({ chatId: "-1001234", id: 3, text: "[29-Oct-26 10:07 AM] Line 2: Patrícia costa ferreira", out: false, hasFile: false })
+    await settle()
+
+    expect(sent).toHaveLength(2)
+    expect(sent[0].caption).toBe("confidencialidade - Djalma Isao Makino - Gabriel Carneiro de Oliveira")
+    expect(sent[1].caption).toBe("confidencialidade - Djalma Isao Makino - Patrícia Costa Ferreira")
+    expect(deleted).toEqual([100]) // o primeiro PDF
+    expect(notices).toEqual([])
+
+    const { readHistory } = await import("@/lib/history")
+    expect((await readHistory()).map((h) => h.destination)).toEqual([
+      "Automático - Equipe (agente corrigido)",
+      "Automático - Equipe",
+    ])
+  })
+
+  it("agente na mesma mensagem: gera uma vez só, já com o agente", async () => {
+    const { startAutomation } = await import("@/lib/automation")
+    await startAutomation()
+    onMessage?.({ chatId: "-1001234", id: 1, text: `${LOG}\nTermo\nPatrícia costa ferreira`, out: false, hasFile: false })
+    await settle()
+    expect(sent).toHaveLength(1)
+    expect(sent[0].caption).toBe("confidencialidade - Djalma Isao Makino - Patrícia Costa Ferreira")
+    expect(deleted).toEqual([])
+  })
+
+  it("nome de outra pessoa depois do documento é ignorado", async () => {
+    const { startAutomation } = await import("@/lib/automation")
+    await startAutomation()
+    onMessage?.({ chatId: "-1001234", id: 1, text: `${LOG}\nTermo`, out: false, hasFile: false })
+    onMessage?.({ chatId: "-1001234", id: 2, text: "Maria da Silva", out: false, hasFile: false })
+    await settle()
+    expect(sent).toHaveLength(1)
+    expect(deleted).toEqual([])
+  })
+
+  it("agente depois de mais de 1 minuto não mexe no documento antigo", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const { startAutomation } = await import("@/lib/automation")
+      await startAutomation()
+      onMessage?.({ chatId: "-1001234", id: 1, text: `${LOG}\nTermo`, out: false, hasFile: false })
+      await vi.waitFor(() => expect(sent).toHaveLength(1))
+      vi.setSystemTime(Date.now() + 90_000)
+      onMessage?.({ chatId: "-1001234", id: 2, text: "Patrícia costa ferreira", out: false, hasFile: false })
+      await settle()
+      expect(sent).toHaveLength(1)
+      expect(deleted).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("se não conseguir apagar o anterior, avisa nas Mensagens salvas (o novo já foi enviado)", async () => {
+    failDelete = true
+    const { startAutomation } = await import("@/lib/automation")
+    await startAutomation()
+    onMessage?.({ chatId: "-1001234", id: 1, text: `${LOG}\nTermo`, out: false, hasFile: false })
+    onMessage?.({ chatId: "-1001234", id: 2, text: "Patrícia costa ferreira", out: false, hasFile: false })
+    await settle()
+    expect(sent).toHaveLength(2)
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatch(/não consegui apagar/i)
   })
 
   it("desligado: não escuta", async () => {

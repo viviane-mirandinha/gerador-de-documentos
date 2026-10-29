@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { extractClient, hasKeyword, isValidCpf, RequestTracker } from "@/lib/auto-request"
+import { extractClient, findAgent, hasKeyword, isValidCpf, RequestTracker } from "@/lib/auto-request"
 
 const SAMPLE = `NAME: Marcia Campos
 CPF : 52998224725
@@ -147,5 +147,51 @@ describe("RequestTracker (janela de 1 minuto)", () => {
     const b = tracker.add({ id: 2, at: T0 + 10_000, text: "NAME: Beto Lima\nCPF: 11144477735\ntermo" })
     expect(a?.name).toBe("Ana Souza")
     expect(b?.name).toBe("Beto Lima")
+  })
+})
+
+const LOG_SAMPLE = `[29-Oct-26 10:07 AM] Line 2: NAME: Djalma Isao Makino
+CPF : 52998224725
+Location:
+Age: 18021966
+Occupation:
+Ph: 011989659778
+Line 1 number: 203102
+NOTE:
+[29-Oct-26 10:07 AM] Line 2: Termo
+[29-Oct-26 10:07 AM] Line 2: Patrícia costa ferreira`
+
+describe("mensagens coladas de log e agente", () => {
+  it("lê o formato com '[data] Line 2:' na frente, e reconhece o agente na última linha", () => {
+    const out = extractClient([LOG_SAMPLE])
+    expect(out.problems).toEqual([])
+    expect(out.name).toBe("Djalma Isao Makino")
+    expect(out.cpf).toBe("52998224725")
+    expect(out.agent).toBe("Patrícia Costa Ferreira")
+    expect(hasKeyword(LOG_SAMPLE)).toBe(true)
+  })
+
+  it("o nome do agente não é confundido com o nome do cliente (nem sem rótulo NAME)", () => {
+    const out = extractClient(["52998224725\ntermo\nPatrícia costa ferreira"])
+    expect(out.name).toBeUndefined()
+    expect(out.agent).toBe("Patrícia Costa Ferreira")
+  })
+
+  it.each([
+    ["Patrícia costa ferreira", "Patrícia Costa Ferreira"],
+    ["PATRICIA COSTA FERREIRA", "Patrícia Costa Ferreira"],
+    ["[29-Oct-26 10:07 AM] Line 2: patricia  costa ferreira.", "Patrícia Costa Ferreira"],
+    ["Patrícia Souza", undefined],
+    ["Maria da Silva", undefined],
+    ["Patrícia costa ferreira disse oi", undefined],
+  ])("findAgent(%s)", (text, expected) => {
+    expect(findAgent(text)).toBe(expected)
+  })
+
+  it("agente em mensagem separada, logo depois, entra no mesmo pedido se ainda não houve documento", () => {
+    const tracker = new RequestTracker()
+    expect(tracker.add({ id: 1, at: 0, text: "NAME: Ana Souza\nCPF: 52998224725" })).toBeNull()
+    expect(tracker.add({ id: 2, at: 1000, text: "Patrícia costa ferreira" })).toBeNull()
+    expect(tracker.add({ id: 3, at: 2000, text: "termo" })).toMatchObject({ agent: "Patrícia Costa Ferreira" })
   })
 })

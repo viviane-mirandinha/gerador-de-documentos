@@ -277,6 +277,10 @@ Termo`}</pre>
                 <li>
                   Se o <span className="font-mono">NOTE</span> tiver o mesmo primeiro nome e um nome mais completo, ele é usado.
                 </li>
+                <li>
+                  Se logo depois vier só o nome <span className="font-medium">Patrícia Costa Ferreira</span>, o documento
+                  é refeito com esse agente e o anterior é apagado do chat.
+                </li>
                 <li>Nome todo em maiúsculas vira &ldquo;Nome Próprio&rdquo;. O CPF precisa ser válido.</li>
                 <li>Se faltar algo, nada é gerado e o motivo chega nas suas Mensagens salvas.</li>
                 <li>Só vale enquanto o app está aberto. Para testar, escolha &ldquo;Mensagens salvas&rdquo; e escreva para você.</li>

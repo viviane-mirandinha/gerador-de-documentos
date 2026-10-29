@@ -230,6 +230,11 @@ Termo
 - **CPF:** precisa ter os dígitos verificadores corretos. Dois CPFs diferentes na janela = não gera.
 - **Preenchido sozinho:** agente (padrão "Gabriel Carneiro de Oliveira", editável), data por extenso e data e hora
   (horário de Brasília, de agora). Qualquer outro campo do modelo fica vazio.
+- **Outro agente:** se numa linha aparecer só o nome `Patrícia Costa Ferreira` (qualquer caixa, com ou sem acento;
+  é o único nome reconhecido, outros são ignorados), o agente do documento vira esse nome. Se o nome chegar depois de
+  o documento já ter sido enviado (até 1 minuto depois), o app gera outro documento do mesmo cliente com esse agente,
+  envia e **apaga o anterior do chat**. Se não conseguir apagar, avisa nas Mensagens salvas.
+- **Mensagens coladas de log:** o começo `[29-Oct-26 10:07 AM] Line 2:` das linhas é ignorado.
 - **Se algo faltar** (nome, CPF inválido...), nada é gerado e o motivo chega nas **Mensagens salvas**, com o prefixo
   `[Gerador]`. Mensagens com esse prefixo, ou que tragam arquivo, nunca disparam nada.
 - **Segurança:** só o chat escolhido é lido; cada mensagem serve a um pedido só; no máximo 10 documentos em 10 minutos.

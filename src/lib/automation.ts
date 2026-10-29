@@ -1,10 +1,11 @@
 import { buildAutoDocument } from "./auto-document"
-import { RequestTracker, type Ready } from "./auto-request"
+import { findAgent, RequestTracker, WINDOW_MS, type Ready } from "./auto-request"
 import { readAutomation, writeAutomation, type AutomationConfig } from "./automation-config"
 import { convertDocxToPdf } from "./converter"
 import { AppError } from "./errors"
 import { recordHistory } from "./history"
 import {
+  deleteSentMessage,
   isListening,
   readTelegramConfig,
   sendPdfToTelegram,
@@ -13,12 +14,15 @@ import {
   stopListening,
   type IncomingMessage,
 } from "./telegram"
+import type { ChatInfo } from "./telegram-destinations"
 import { extractFields, renderDocx } from "./template"
 import { listTemplates, readTemplate } from "./templates-dir"
 import { normalize } from "./words"
 
 // Documento automático: escuta UM chat do Telegram e, quando chega "termo"/"confidencialidade" com nome e CPF,
-// gera o PDF do modelo e o envia no mesmo chat. Avisos de problema vão para as Mensagens salvas.
+// gera o PDF do modelo e o envia no mesmo chat. Se logo depois chegar o nome de um agente reconhecido (veja
+// KNOWN_AGENTS), o documento é refeito com esse agente e o anterior é apagado do chat.
+// Avisos de problema vão para as Mensagens salvas.
 
 /** Toda mensagem de aviso começa assim, e mensagens assim nunca disparam nada (evita laço). */
 export const NOTICE_PREFIX = "[Gerador]"
@@ -29,6 +33,7 @@ const SWEEP_MS = 10_000
 const MAX_RUNS = 10
 const RUNS_WINDOW_MS = 10 * 60_000
 const MAX_EVENTS = 12
+const MAX_DOCS = 20
 
 export type AutomationStatus = "off" | "connecting" | "listening" | "error"
 
@@ -36,6 +41,18 @@ export interface AutomationEvent {
   at: number
   level: "ok" | "warn" | "error"
   text: string
+}
+
+/** Um documento enviado há pouco, que ainda pode ter o agente corrigido. */
+interface SentDoc {
+  /** Quando o pedido foi aceito. */
+  at: number
+  /** Id da mensagem com o PDF no chat. */
+  messageId: number
+  name: string
+  cpf: string
+  agent: string
+  chat: ChatInfo
 }
 
 interface State {
@@ -47,6 +64,7 @@ interface State {
   events: AutomationEvent[]
   seen: Set<number>
   runs: number[]
+  docs: SentDoc[]
   chain: Promise<unknown>
   sweepTimer?: ReturnType<typeof setInterval>
   retryTimer?: ReturnType<typeof setTimeout>
@@ -56,7 +74,14 @@ interface State {
 const globals = globalThis as typeof globalThis & { __automation?: State }
 
 function state(): State {
-  return (globals.__automation ??= { status: "off", events: [], seen: new Set(), runs: [], chain: Promise.resolve() })
+  return (globals.__automation ??= {
+    status: "off",
+    events: [],
+    seen: new Set(),
+    runs: [],
+    docs: [],
+    chain: Promise.resolve(),
+  })
 }
 
 function log(level: AutomationEvent["level"], text: string): void {
@@ -101,30 +126,49 @@ async function resolveTemplate(wanted: string): Promise<string> {
   throw new AppError("bad_request", `O modelo "${wanted}" não está na pasta de modelos.`)
 }
 
-async function generate(config: AutomationConfig, ready: Ready): Promise<void> {
+/** Trava de segurança contra rajadas: devolve falso (e avisa) se já houve documentos demais. */
+async function allowRun(): Promise<boolean> {
   const st = state()
   const now = Date.now()
   st.runs = st.runs.filter((t) => now - t < RUNS_WINDOW_MS)
   if (st.runs.length >= MAX_RUNS) {
     log("warn", "Limite de segurança: muitos documentos em poucos minutos. Pedido ignorado.")
     await notify(`⚠️ Limite de segurança: já foram gerados ${MAX_RUNS} documentos automáticos nos últimos 10 minutos. Um pedido foi ignorado.`)
-    return
+    return false
   }
   st.runs.push(now)
+  return true
+}
 
+/** Preenche o modelo e converte em PDF. */
+async function produce(config: AutomationConfig, input: { name: string; cpf: string; agent: string }) {
+  const templateName = await resolveTemplate(config.template)
+  const bytes = await readTemplate(templateName)
+  const doc = buildAutoDocument(templateName, extractFields(bytes), input)
+  const pdf = await convertDocxToPdf(renderDocx(bytes, doc.values).docx)
+  return { templateName, doc, pdf }
+}
+
+/** Guarda a chave de acesso nova do chat, se o envio precisou procurá-lo. */
+async function rememberAccessHash(config: AutomationConfig, accessHash: string | undefined): Promise<void> {
+  if (!config.chat || !accessHash || accessHash === config.chat.accessHash) return
+  const next = { ...config, chat: { ...config.chat, accessHash } }
+  await writeAutomation(next).catch(() => undefined)
+  state().config = next
+}
+
+async function generate(config: AutomationConfig, ready: Ready, at: number): Promise<void> {
+  if (!(await allowRun())) return
   try {
     const telegram = await readTelegramConfig()
     if (!telegram) throw new AppError("telegram_not_configured", "O Telegram não está configurado.", 503)
     if (!config.chat) throw new AppError("bad_request", "Nenhum chat escolhido.")
-    const templateName = await resolveTemplate(config.template)
-    const bytes = await readTemplate(templateName)
-    const doc = buildAutoDocument(templateName, extractFields(bytes), {
-      name: ready.name,
-      cpf: ready.cpf,
-      agent: config.agent,
-    })
-    const pdf = await convertDocxToPdf(renderDocx(bytes, doc.values).docx)
+    const agent = ready.agent ?? config.agent
+    const { templateName, doc, pdf } = await produce(config, { name: ready.name, cpf: ready.cpf, agent })
     const sent = await sendPdfToTelegram(telegram, config.chat, pdf, doc.fileName, doc.caption)
+    const st = state()
+    st.docs.unshift({ at, messageId: sent.messageId, name: ready.name, cpf: ready.cpf, agent, chat: config.chat })
+    st.docs.length = Math.min(st.docs.length, MAX_DOCS)
     await recordHistory({
       document: templateName.replace(/\.docx$/i, ""),
       client: ready.name,
@@ -132,14 +176,48 @@ async function generate(config: AutomationConfig, ready: Ready): Promise<void> {
       destination: `Automático - ${config.chat.title}`,
     })
     log("ok", `Documento enviado: ${ready.name}`)
-    if (sent.accessHash && sent.accessHash !== config.chat.accessHash) {
-      await writeAutomation({ ...config, chat: { ...config.chat, accessHash: sent.accessHash } }).catch(() => undefined)
-      state().config = { ...config, chat: { ...config.chat, accessHash: sent.accessHash } }
-    }
+    await rememberAccessHash(config, sent.accessHash)
   } catch (error) {
     log("error", `Falhou para ${ready.name}: ${describe(error)}`)
     await notify(`⚠️ Não consegui gerar o documento de ${ready.name}: ${describe(error)}`)
   }
+}
+
+/**
+ * Chegou o nome de um agente reconhecido: se há um documento recente (até 1 minuto) com outro agente, refaz o
+ * documento do mesmo cliente com este agente e apaga o anterior do chat. Devolve se a mensagem foi usada.
+ */
+async function correctAgent(config: AutomationConfig, agent: string, arrivedAt: number): Promise<boolean> {
+  const doc = state().docs.find((d) => d.agent !== agent && arrivedAt - d.at <= WINDOW_MS && arrivedAt >= d.at)
+  if (!doc || !config.chat) return false
+  if (!(await allowRun())) return true
+  try {
+    const telegram = await readTelegramConfig()
+    if (!telegram) throw new AppError("telegram_not_configured", "O Telegram não está configurado.", 503)
+    const { templateName, doc: built, pdf } = await produce(config, { name: doc.name, cpf: doc.cpf, agent })
+    // Envia o novo primeiro: se algo falhar, o documento anterior continua no chat.
+    const sent = await sendPdfToTelegram(telegram, doc.chat, pdf, built.fileName, built.caption)
+    try {
+      await deleteSentMessage(telegram, doc.chat, doc.messageId)
+    } catch (error) {
+      log("warn", `O documento novo foi enviado, mas não consegui apagar o anterior: ${describe(error)}`)
+      await notify(`⚠️ Corrigi o agente do documento de ${doc.name}, mas não consegui apagar o anterior do chat: ${describe(error)}`)
+    }
+    doc.messageId = sent.messageId
+    doc.agent = agent
+    await recordHistory({
+      document: templateName.replace(/\.docx$/i, ""),
+      client: doc.name,
+      action: "telegram",
+      destination: `Automático - ${doc.chat.title} (agente corrigido)`,
+    })
+    log("ok", `Agente corrigido para ${agent}: ${doc.name}`)
+    await rememberAccessHash(config, sent.accessHash)
+  } catch (error) {
+    log("error", `Não consegui corrigir o agente de ${doc.name}: ${describe(error)}`)
+    await notify(`⚠️ Não consegui corrigir o agente do documento de ${doc.name}: ${describe(error)} O documento anterior foi mantido.`)
+  }
+  return true
 }
 
 function onMessage(message: IncomingMessage): void {
@@ -153,8 +231,21 @@ function onMessage(message: IncomingMessage): void {
   st.seen.add(message.id)
   if (st.seen.size > 500) st.seen.delete(st.seen.values().next().value as number)
 
-  const ready = tracker.add({ id: message.id, at: Date.now(), text: message.text })
-  if (ready) st.chain = st.chain.then(() => generate(config, ready)).catch(() => undefined)
+  const arrivedAt = Date.now()
+  const ready = tracker.add({ id: message.id, at: arrivedAt, text: message.text })
+  if (ready) {
+    st.chain = st.chain.then(() => generate(config, ready, arrivedAt)).catch(() => undefined)
+    return
+  }
+  // Nome de agente chegando depois de um documento já enviado: roda depois do que estiver em andamento.
+  const agent = findAgent(message.text)
+  if (agent) {
+    st.chain = st.chain
+      .then(async () => {
+        if (await correctAgent(config, agent, arrivedAt)) tracker.markUsed(message.id)
+      })
+      .catch(() => undefined)
+  }
 }
 
 function sweep(): void {
@@ -166,6 +257,8 @@ function sweep(): void {
       .then(() => notify(`⚠️ Pedido de documento não gerado: ${failure.problems.join(" ")}`))
       .catch(() => undefined)
   }
+  const now = Date.now()
+  st.docs = st.docs.filter((d) => now - d.at <= WINDOW_MS * 5)
 }
 
 export async function stopAutomation(): Promise<void> {

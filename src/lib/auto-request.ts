@@ -32,6 +32,32 @@ export function isValidCpf(digits: string): boolean {
 
 // --- uma mensagem ---------------------------------------------------------------
 
+/**
+ * Agentes que, escritos sozinhos numa linha, mudam o "nome do agente" do documento. Qualquer outro nome
+ * escrito numa linha é ignorado.
+ */
+export const KNOWN_AGENTS = ["Patrícia Costa Ferreira"]
+
+/** Se a linha é só o nome de um agente reconhecido (sem acento/maiúscula), devolve o nome certo. */
+export function knownAgentLine(line: string): string | undefined {
+  const text = fold(line.replace(/\s+/g, " ").trim().replace(/[.,;:!]+$/, ""))
+  return KNOWN_AGENTS.find((agent) => fold(agent) === text)
+}
+
+/** Agente reconhecido em qualquer linha do texto (o primeiro). */
+export function findAgent(text: string): string | undefined {
+  for (const line of text.split(/\r?\n/)) {
+    const agent = knownAgentLine(stripPrefix(line))
+    if (agent) return agent
+  }
+  return undefined
+}
+
+/** Tira o começo de linha de logs colados: "[29-Oct-26 10:07 AM] Line 2: ". */
+function stripPrefix(line: string): string {
+  return line.replace(/^\s*(?:\[[^\]]*\]\s*)?(?:Line\s*\d+\s*:\s*)?/i, "")
+}
+
 export interface ParsedMessage {
   /** Valor do rótulo NAME/NOME. */
   name?: string
@@ -52,7 +78,9 @@ const CPF_LABELS = new Set(["cpf"])
 
 export function parseMessage(text: string): ParsedMessage {
   const out: ParsedMessage = { cpfLabeled: [], cpfLoose: [], free: [] }
-  for (const line of text.split(/\r?\n/)) {
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = stripPrefix(rawLine)
+    if (knownAgentLine(line)) continue
     const match = LABEL.exec(line)
     if (match) {
       const label = fold(match[1]).trim()
@@ -107,6 +135,8 @@ const wordCount = (name: string) => name.split(" ").length
 // --- cliente ----------------------------------------------------------------------
 
 export interface Extracted {
+  /** Agente reconhecido nas mensagens (só os de KNOWN_AGENTS). */
+  agent?: string
   name?: string
   /** Só os 11 dígitos. */
   cpf?: string
@@ -121,6 +151,7 @@ export interface Extracted {
 export function extractClient(texts: string[]): Extracted {
   const parsed = texts.map(parseMessage)
   const problems: string[] = []
+  const agent = texts.map(findAgent).find((a) => a)
 
   // nome
   const nameRaw = parsed.map((p) => p.name).find((v) => v)
@@ -147,7 +178,7 @@ export function extractClient(texts: string[]): Extracted {
   else if (!isValidCpf(digits[0])) problems.push("O CPF informado é inválido (os dígitos verificadores não conferem).")
   else cpf = digits[0]
 
-  return { name: name ? (toProperName(name) ?? name) : undefined, cpf, problems }
+  return { name: name ? (toProperName(name) ?? name) : undefined, cpf, agent, problems }
 }
 
 // --- janela de 1 minuto -------------------------------------------------------------
@@ -164,6 +195,8 @@ export interface Ready {
   triggerId: number
   name: string
   cpf: string
+  /** Agente reconhecido nas mesmas mensagens, se houver. */
+  agent?: string
 }
 
 export interface Failure {
@@ -192,10 +225,15 @@ export class RequestTracker {
       const extracted = extractClient(this.windowOf(trigger).map((m) => m.text))
       if (extracted.name && extracted.cpf) {
         for (const m of this.windowOf(trigger)) this.used.add(m.id)
-        return { triggerId: trigger.id, name: extracted.name, cpf: extracted.cpf }
+        return { triggerId: trigger.id, name: extracted.name, cpf: extracted.cpf, agent: extracted.agent }
       }
     }
     return null
+  }
+
+  /** Dá a mensagem por usada (ex.: um agente já aplicado), para não valer de novo em outro pedido. */
+  markUsed(id: number): void {
+    this.used.add(id)
   }
 
   /** Pedidos cuja janela de 1 minuto acabou sem dados completos (cada um é devolvido uma vez só). */
