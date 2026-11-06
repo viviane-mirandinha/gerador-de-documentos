@@ -1,0 +1,16 @@
+{
+  "destinations": [
+    {
+      "id": "padrao",
+      "label": "Line 2/3",
+      "color": "azul",
+      "chat": {
+        "id": "7686884553",
+        "title": "Line 2/3",
+        "kind": "group",
+        "username": "thisisline2",
+        "accessHash": "36027845481666709"
+      }
+    }
+  ]
+}

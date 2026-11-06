@@ -1,0 +1,32 @@
+{
+  "enabled": true,
+  "chat": {
+    "id": "7686884553",
+    "title": "Line 2",
+    "kind": "user",
+    "username": "thisisline2",
+    "accessHash": "36027845481666709"
+  },
+  "agent": "Leonardo de Oliveira Lima",
+  "agents": [
+    {
+      "name": "Patrícia Costa Ferreira",
+      "words": [
+        "patricia patrícia"
+      ]
+    },
+    {
+      "name": "Alice Aquino Zanin",
+      "words": [
+        "alice"
+      ]
+    },
+    {
+      "name": "Gabriel Carneiro de Oliveira",
+      "words": [
+        "leonardo"
+      ]
+    }
+  ],
+  "template": "confidencialidade.docx"
+}
