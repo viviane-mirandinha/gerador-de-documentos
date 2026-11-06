@@ -1,3 +1,5 @@
+import { DEFAULT_AGENTS, type AgentDef } from "./automation-shared"
+import { restoreAccents } from "./name-accents"
 import { toProperName } from "./name-case"
 
 // Leitura dos pedidos automáticos: acha a palavra-chave ("termo" ou "confidencialidade") e os dados do cliente
@@ -33,29 +35,122 @@ export function isValidCpf(digits: string): boolean {
 // --- uma mensagem ---------------------------------------------------------------
 
 /**
- * Agentes que, escritos sozinhos numa linha, mudam o "nome do agente" do documento. Qualquer outro nome
- * escrito numa linha é ignorado.
+ * Agentes reconhecidos (configuráveis na tela). O nome completo, sozinho numa linha, muda o "nome do agente" do
+ * documento; qualquer outro nome escrito numa linha é ignorado.
  */
-export const KNOWN_AGENTS = ["Patrícia Costa Ferreira"]
+export const KNOWN_AGENTS = DEFAULT_AGENTS.map((agent) => agent.name)
 
-/** Se a linha é só o nome de um agente reconhecido (sem acento/maiúscula), devolve o nome certo. */
-export function knownAgentLine(line: string): string | undefined {
-  const text = fold(line.replace(/\s+/g, " ").trim().replace(/[.,;:!]+$/, ""))
-  return KNOWN_AGENTS.find((agent) => fold(agent) === text)
+/** Se a linha é só o nome de um agente reconhecido (sem acento/maiúscula), devolve o nome certo. Vale também
+ * com "Agente" na frente: "Agente Patrícia costa ferreira", "Agente: Alice Aquino Zanin". */
+export function knownAgentLine(line: string, agents: AgentDef[] = DEFAULT_AGENTS): string | undefined {
+  const text = fold(line.replace(/\s+/g, " ").trim().replace(/[.,;:!]+$/, "")).replace(
+    /^(?:agente|agent)(?:\s*[:\-–]\s*|\s+)/,
+    "",
+  )
+  return agents.find((agent) => fold(agent.name.replace(/\s+/g, " ").trim()) === text)?.name
+}
+
+/**
+ * Palavras que, em qualquer lugar de uma linha (inteiras, sem ligar para caixa nem acento), também escolhem o
+ * agente. Não valem no valor de NAME (o nome do cliente); no de NOTE, veja `agentInLine`.
+ */
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+function aliasesOf(agents: AgentDef[]) {
+  return agents.flatMap((agent) =>
+    agent.words
+      .map((word) => fold(word.replace(/\s+/g, " ").trim()))
+      .filter(Boolean)
+      .map((word) => ({
+        word,
+        agent: agent.name,
+        pattern: new RegExp(`(^|[^a-z0-9])${escapeRegExp(word)}(?![a-z0-9])`),
+      })),
+  )
+}
+
+/** Rótulo sem acento, caixa nem `_`: "Nome_Puxado" → "nome puxado". */
+const labelKey = (raw: string) => fold(raw).replace(/[_\s]+/g, " ").trim()
+
+/** Primeiro nome (sem acento/caixa) do cliente: o do "nome puxado", se houver, senão o do primeiro rótulo NAME. */
+function clientFirstName(texts: string[]): string | undefined {
+  let named: string | undefined
+  for (const text of texts) {
+    for (const rawLine of text.split(/\r?\n/)) {
+      const match = LABEL.exec(stripPrefix(rawLine))
+      if (!match || !match[2].trim()) continue
+      const first = fold(match[2].trim().split(/\s+/)[0])
+      if (PULLED_LABELS.has(labelKey(match[1]))) return first
+      if (named === undefined && NAME_LABELS.has(fold(match[1]).trim())) named = first
+    }
+  }
+  return named
+}
+
+/**
+ * O agente que a linha (já sem o prefixo de log) indica: o nome completo sozinho ou uma palavra extra do agente (`words`).
+ * No NAME nunca (é o cliente). No NOTE: só "Alice" ou o nome completo do agente valem; um texto com o mesmo primeiro
+ * nome do cliente é o nome mais completo dele (cliente chamada Alice); qualquer outro texto com a palavra vale.
+ */
+function agentInLine(line: string, clientFirst: string | undefined, agents: AgentDef[]): string | undefined {
+  const aliases = aliasesOf(agents)
+  const exact = knownAgentLine(line, agents)
+  if (exact) return exact
+  let body = line
+  const label = LABEL.exec(line)
+  if (label) {
+    const name = fold(label[1]).trim()
+    if (NAME_LABELS.has(name) || PULLED_LABELS.has(labelKey(label[1])) || FAMILY_LABELS.has(name)) return undefined
+    if (NOTE_LABELS.has(name)) {
+      const value = label[2].trim()
+      const alone = fold(value.replace(/\s+/g, " ").replace(/[.,;:!]+$/, ""))
+      const bare = aliases.find((alias) => alias.word === alone)
+      if (bare) return bare.agent
+      const known = knownAgentLine(value, agents)
+      if (known) return known
+      if (clientFirst && fold(value.split(/\s+/)[0] ?? "") === clientFirst) return undefined
+      body = value
+    }
+  }
+  const text = fold(body)
+  return aliases.find((alias) => alias.pattern.test(text))?.agent
 }
 
 /** Agente reconhecido em qualquer linha do texto (o primeiro). */
-export function findAgent(text: string): string | undefined {
+export function findAgent(
+  text: string,
+  agents: AgentDef[] = DEFAULT_AGENTS,
+  clientFirst = clientFirstName([text]),
+): string | undefined {
   for (const line of text.split(/\r?\n/)) {
-    const agent = knownAgentLine(stripPrefix(line))
+    const agent = agentInLine(stripPrefix(line), clientFirst, agents)
     if (agent) return agent
   }
   return undefined
 }
 
-/** Tira o começo de linha de logs colados: "[29-Oct-26 10:07 AM] Line 2: ". */
+/** Caracteres invisíveis que o Telegram/copiar-colar deixam no texto (largura zero, direção, espaço sem quebra). */
+const INVISIBLE = /[​-‏‪-‮⁠﻿]/g
+/** Marcas de formatação que ficam no texto quando o negrito/itálico vem como Markdown: **x**, __x__, *x*, `x`, ~~x~~. */
+const FORMATTING = /[*`~]+|(?<![\p{L}\d])_+|_+(?![\p{L}\d])/gu
+
+/** Consulta de CPF em outros formatos: "👤 NOME DO CLIENTE" é a linha do nome (vira "NAME: NOME DO CLIENTE"). */
+const NAME_ICON = /^👤[\uFE0F\u200d]*\s*/u
+/** Ícones (emoji) no começo da linha: "📋 CPF: 000..." → "CPF: 000...". */
+const LEADING_ICONS = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200d\s]+/u
+
+/**
+ * Tira o começo de linha de logs colados ("[29-Oct-26 10:07 AM] Line 2: ") e o marcador de lista
+ * ("• Nome: ...", "- CPF: ...").
+ */
 function stripPrefix(line: string): string {
-  return line.replace(/^\s*(?:\[[^\]]*\]\s*)?(?:Line\s*\d+\s*:\s*)?/i, "")
+  return line
+    .replace(INVISIBLE, "")
+    .replace(FORMATTING, "")
+    .replace(/^\s*(?:\[[^\]]*\]\s*)?(?:Line\s*\d+\s*:\s*)?/i, "")
+    .replace(NAME_ICON, "NAME: ")
+    .replace(LEADING_ICONS, "")
+    .replace(/^(?:[•●▪◦‣·*]\s*|[-–—]\s+)/u, "")
 }
 
 export interface ParsedMessage {
@@ -63,6 +158,8 @@ export interface ParsedMessage {
   name?: string
   /** Valor do rótulo NOTE/NOTA/OBS. */
   note?: string
+  /** Valor do rótulo "nome puxado" (o nome completo que chegou de outra consulta). */
+  pulled?: string
   /** Valores do rótulo CPF. */
   cpfLabeled: string[]
   /** CPFs soltos, em linhas sem rótulo. */
@@ -71,21 +168,34 @@ export interface ParsedMessage {
   free: string[]
 }
 
-const LABEL = /^\s*([\p{L}][\p{L}\d ]{0,24}?)\s*:\s*(.*?)\s*$/u
+const LABEL = /^\s*([\p{L}][\p{L}\d _]{0,24}?)\s*:\s*(.*?)\s*$/u
 const NAME_LABELS = new Set(["name", "nome", "nome completo", "nome do cliente", "cliente"])
+const PULLED_LABELS = new Set(["nome puxado", "nomepuxado"])
+/** Nomes de parentes (consulta de CPF traz "Mãe: ..."): nunca escolhem o agente. */
+const FAMILY_LABELS = new Set(["mae", "pai", "nome da mae", "nome do pai", "conjuge"])
 const NOTE_LABELS = new Set(["note", "nota", "obs", "observacao", "observacoes"])
 const CPF_LABELS = new Set(["cpf"])
+const CPF_LOOSE = /(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)/g
 
-export function parseMessage(text: string): ParsedMessage {
+export function parseMessage(
+  text: string,
+  agents: AgentDef[] = DEFAULT_AGENTS,
+  clientFirst = clientFirstName([text]),
+): ParsedMessage {
   const out: ParsedMessage = { cpfLabeled: [], cpfLoose: [], free: [] }
   for (const rawLine of text.split(/\r?\n/)) {
     const line = stripPrefix(rawLine)
-    if (knownAgentLine(line)) continue
+    if (agentInLine(line, clientFirst, agents)) {
+      // Linha do agente: não é nome do cliente, mas um CPF escrito nela ainda vale.
+      for (const found of line.matchAll(CPF_LOOSE)) out.cpfLoose.push(found[0])
+      continue
+    }
     const match = LABEL.exec(line)
     if (match) {
       const label = fold(match[1]).trim()
       const value = match[2]
-      if (NAME_LABELS.has(label)) out.name ??= value
+      if (PULLED_LABELS.has(labelKey(match[1]))) out.pulled ??= value
+      else if (NAME_LABELS.has(label)) out.name ??= value
       else if (NOTE_LABELS.has(label)) out.note ??= value
       else if (CPF_LABELS.has(label)) {
         if (value) out.cpfLabeled.push(value)
@@ -96,7 +206,7 @@ export function parseMessage(text: string): ParsedMessage {
     out.free.push(line)
   }
   for (const line of out.free) {
-    for (const found of line.matchAll(/(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)/g)) out.cpfLoose.push(found[0])
+    for (const found of line.matchAll(CPF_LOOSE)) out.cpfLoose.push(found[0])
   }
   return out
 }
@@ -134,7 +244,11 @@ const wordCount = (name: string) => name.split(" ").length
 
 // --- cliente ----------------------------------------------------------------------
 
+/** De onde veio o nome: "nome puxado", NOTE (nome mais completo), rótulo NAME ou uma linha solta. */
+export type NameSource = "pulled" | "note" | "name" | "free"
+
 export interface Extracted {
+  nameSource?: NameSource
   /** Agente reconhecido nas mensagens (só os de KNOWN_AGENTS). */
   agent?: string
   name?: string
@@ -146,22 +260,31 @@ export interface Extracted {
 
 /**
  * Tira nome e CPF do texto das mensagens (em ordem).
- * Nome: o do rótulo NAME; se o NOTE trouxer um nome mais completo com o MESMO primeiro nome, usa o do NOTE.
+ * Nome: o do rótulo "nome puxado", se vier com o nome completo (nome e sobrenome); senão o do rótulo NAME, e se o
+ * NOTE trouxer um nome mais completo com o MESMO primeiro nome, usa o do NOTE.
  */
-export function extractClient(texts: string[]): Extracted {
-  const parsed = texts.map(parseMessage)
+export function extractClient(texts: string[], agents: AgentDef[] = DEFAULT_AGENTS): Extracted {
+  const clientFirst = clientFirstName(texts)
+  const parsed = texts.map((text) => parseMessage(text, agents, clientFirst))
   const problems: string[] = []
-  const agent = texts.map(findAgent).find((a) => a)
+  const agent = texts.map((text) => findAgent(text, agents, clientFirst)).find((a) => a)
 
   // nome
   const nameRaw = parsed.map((p) => p.name).find((v) => v)
   const noteRaw = parsed.map((p) => p.note).find((v) => v)
   const labeled = cleanWords(nameRaw)
   const note = cleanWords(noteRaw)
-  let name = labeled ?? (nameRaw ? null : freeName(parsed.flatMap((p) => p.free)))
-  if (nameRaw && !labeled) problems.push(`O nome informado ("${nameRaw.slice(0, 40)}") tem caracteres que não são de um nome.`)
-  if (name && note && labeled && firstName(note) === firstName(name) && wordCount(note) > wordCount(name)) name = note
-  if (!name && !nameRaw) problems.push("Não achei o nome do cliente (use NAME: Nome Completo).")
+  // "nome puxado" com o nome completo manda; vazio, com letras estranhas ou de uma palavra só: vale o NAME.
+  const pulled = cleanWords(parsed.map((p) => p.pulled).find((v) => v))
+  const usePulled = pulled !== null && wordCount(pulled) >= 2
+  let name = usePulled ? pulled : (labeled ?? (nameRaw ? null : freeName(parsed.flatMap((p) => p.free))))
+  let nameSource: NameSource = usePulled ? "pulled" : labeled ? "name" : "free"
+  if (!usePulled && nameRaw && !labeled) problems.push(`O nome informado ("${nameRaw.slice(0, 40)}") tem caracteres que não são de um nome.`)
+  if (!usePulled && name && note && labeled && firstName(note) === firstName(name) && wordCount(note) > wordCount(name)) {
+    name = note
+    nameSource = "note"
+  }
+  if (!name && !nameRaw && !usePulled) problems.push("Não achei o nome do cliente (use NAME: Nome Completo).")
   if (name && wordCount(name) < 2) {
     problems.push(`O nome "${name}" está incompleto (precisa de nome e sobrenome).`)
     name = null
@@ -178,7 +301,7 @@ export function extractClient(texts: string[]): Extracted {
   else if (!isValidCpf(digits[0])) problems.push("O CPF informado é inválido (os dígitos verificadores não conferem).")
   else cpf = digits[0]
 
-  return { name: name ? (toProperName(name) ?? name) : undefined, cpf, agent, problems }
+  return { name: name ? restoreAccents(toProperName(name) ?? name) : undefined, nameSource, cpf, agent, problems }
 }
 
 // --- janela de 1 minuto -------------------------------------------------------------
@@ -192,6 +315,7 @@ export interface Msg {
 }
 
 export interface Ready {
+  nameSource: NameSource
   triggerId: number
   name: string
   cpf: string
@@ -215,17 +339,26 @@ export class RequestTracker {
   private used = new Set<number>()
   private reported = new Set<number>()
 
-  constructor(private readonly windowMs = WINDOW_MS) {}
+  constructor(
+    private readonly windowMs = WINDOW_MS,
+    private readonly agents: AgentDef[] = DEFAULT_AGENTS,
+  ) {}
 
   /** Registra a mensagem e devolve um pedido pronto, se com ela já dá para gerar o documento. */
   add(msg: Msg): Ready | null {
     this.msgs.push(msg)
     this.prune(msg.at)
     for (const trigger of this.pending()) {
-      const extracted = extractClient(this.windowOf(trigger).map((m) => m.text))
+      const extracted = extractClient(this.windowOf(trigger).map((m) => m.text), this.agents)
       if (extracted.name && extracted.cpf) {
         for (const m of this.windowOf(trigger)) this.used.add(m.id)
-        return { triggerId: trigger.id, name: extracted.name, cpf: extracted.cpf, agent: extracted.agent }
+        return {
+          triggerId: trigger.id,
+          name: extracted.name,
+          nameSource: extracted.nameSource ?? "name",
+          cpf: extracted.cpf,
+          agent: extracted.agent,
+        }
       }
     }
     return null
@@ -241,7 +374,7 @@ export class RequestTracker {
     const failures: Failure[] = []
     for (const trigger of this.pending()) {
       if (now - trigger.at <= this.windowMs) continue
-      const { problems } = extractClient(this.windowOf(trigger).map((m) => m.text))
+      const { problems } = extractClient(this.windowOf(trigger).map((m) => m.text), this.agents)
       this.reported.add(trigger.id)
       failures.push({ triggerId: trigger.id, problems: problems.length > 0 ? problems : ["Dados incompletos."] })
     }

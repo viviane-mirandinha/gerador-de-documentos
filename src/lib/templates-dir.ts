@@ -6,7 +6,7 @@ import { assertDocx } from "./template"
 
 /** Pasta lida automaticamente: `modelos/` na raiz do programa (ou TEMPLATES_DIR). */
 export function templatesDir(): string {
-  return process.env.TEMPLATES_DIR?.trim() || path.join(process.cwd(), "modelos")
+  return process.env.TEMPLATES_DIR?.trim() || path.join(/*turbopackIgnore: true*/ process.cwd(), "modelos")
 }
 
 export interface FolderTemplate {

@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import Link from "next/link"
 
 import { AutomationSettings } from "@/components/automation-settings"
+import { CpfHubSettings } from "@/components/cpfhub-settings"
 import { PresetsSettings } from "@/components/presets-settings"
 import { TelegramSettings } from "@/components/telegram-settings"
 
@@ -23,6 +24,7 @@ export default function Configuracoes() {
       </header>
       <div className="space-y-6">
         <PresetsSettings />
+        <CpfHubSettings />
         <TelegramSettings />
         <AutomationSettings />
       </div>

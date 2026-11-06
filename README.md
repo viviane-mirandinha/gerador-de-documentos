@@ -166,6 +166,31 @@ Um modelo de exemplo está em `test/fixtures/modelo-exemplo.docx` (gerado por `n
 > no modelo precisam estar instaladas aqui; sem elas o LibreOffice troca por outra parecida e a
 > quebra de linhas/páginas pode mudar.
 
+## Buscar dados pelo CPF (CPFHub.io)
+
+No passo de preencher, o campo do CPF do cliente ganha o botão **Buscar dados**. Ele envia o CPF digitado à API da
+[apicpf.com](https://www.apicpf.com/docs) (`GET /api/consulta`) e preenche sozinho o nome (também em maiúsculas), a data de
+nascimento, a idade (calculada na hora) e o sexo. **Nenhuma das duas fontes devolve endereço nem telefone**, então esses
+campos continuam à mão.
+
+- **Segunda fonte, só com o seu clique:** se a apicpf não achar o CPF (ou der erro), o botão muda de texto e de cor
+  ("Buscar na CPFHub.io"). A [CPFHub.io](https://www.cpfhub.io/documentacao/inicio) (`GET /cpf/{cpf}`) só é consultada se você
+  clicar de novo; mudar o CPF volta o botão ao normal.
+
+- **Configurar:** em Configurações → *Consulta de CPF*, cole a chave da apicpf.com e a da CPFHub.io (painel, em *API Keys*;
+  a conta grátis da CPFHub dá 50 créditos), escolha em quais campos do modelo cada dado entra (padrão: `nome_cliente`,
+  `data_nascimento_cliente`, `idade_cliente`, `sexo_cliente`) e como o sexo sai escrito (Masculino/Feminino). *Testar
+  chave* mostra o saldo e não gasta crédito.
+- **Cache de 30 dias:** consulta bem-sucedida na apicpf fica guardada em `config/cache-cpf.json` (ou `CPF_CACHE_FILE`) por
+  30 dias, com nome, nascimento e sexo (a idade é recalculada). O mesmo CPF não é puxado nem cobrado de novo, no botão e
+  no documento automático. Falhas (CPF não achado etc.) não são guardadas. Em Configurações dá para ver quantos CPFs há e
+  apagá-los. É informação pessoal: o arquivo fica só neste computador (a pasta `config/` não entra no git).
+- **Custo:** na apicpf, CPF que já está na base deles não gasta nada (limite do plano grátis: 100 por dia, 6 por minuto);
+  só a busca em base externa gasta 1 crédito. Na CPFHub, cada CPF encontrado gasta 1 crédito. O mesmo CPF fica guardado por 10 minutos, então clicar de novo não cobra.
+  CPF não encontrado, inválido ou erro da API não gastam crédito.
+- **Segurança:** as chaves ficam em `config/cpfhub.json` (ou `CPFHUB_FILE=/caminho`), só no servidor local, e nunca voltam
+  para a tela. A consulta sai do servidor, não do navegador.
+
 ## Copiar o PDF para a área de transferência
 
 Na revisão, **Copiar PDF** gera o PDF e o coloca na área de transferência como **arquivo**; é só
@@ -225,13 +250,29 @@ CPF: 00000000000
 Termo
 ```
 
-- **Nome:** o do rótulo `NAME`. Se o `NOTE` tiver o mesmo primeiro nome e um nome mais completo, usa o do `NOTE`.
-  Nome todo em maiúsculas vira "Nome Próprio" (com da/de/do em minúsculas). Sem rótulos, tenta achar uma linha só com o nome.
+- **Consulta de CPF colada (com ícones):** a linha `👤 NOME DO CLIENTE` vale como `NAME`, e ícones no começo das outras
+  linhas (`📋 CPF: ...`) são ignorados. Nomes de parentes (`Mãe: ...`, `Pai: ...`) nunca viram o cliente nem o agente.
+- **Nome completo pela apicpf:** se o pedido vier só com `NAME` e CPF (sem `nome puxado` e sem nome mais completo no
+  `NOTE`), o app consulta o CPF na apicpf.com e usa o nome que ela devolver. Se ela não devolver o nome completo, por
+  qualquer motivo (não achou, sem chave, sem créditos, limite, fora do ar), o documento sai com o `NAME` e chega um aviso
+  no Windows e nas Mensagens salvas com o motivo, pedindo para buscar o nome à mão. Dá para desligar em Configurações
+  ("Buscar o nome completo na apicpf.com..."). A CPFHub.io nunca é usada aqui.
+- **Nome:** primeiro o rótulo `nome puxado`: se vier com o nome completo (nome e sobrenome), é ele que vai no documento.
+  Vazio, de uma palavra só ou com caracteres que não são de nome, vale o rótulo `NAME`. Sem `nome puxado`: o do `NAME`.
+  Se o `NOTE` tiver o mesmo primeiro nome e um nome mais completo, usa o do `NOTE`.
+  Nome todo em maiúsculas vira "Nome Próprio" (com da/de/do em minúsculas). Nomes que chegam sem til/cedilha ganham a
+  marca quando estão numa lista fechada (`src/lib/name-accents.ts`: João, Guimarães, Gonçalves, Conceição...); nomes
+  que existem das duas formas (Marcia, Jose, Moraes) ficam como vieram. Sem rótulos, tenta achar uma linha só com o nome.
 - **CPF:** precisa ter os dígitos verificadores corretos. Dois CPFs diferentes na janela = não gera.
 - **Preenchido sozinho:** agente (padrão "Gabriel Carneiro de Oliveira", editável), data por extenso e data e hora
   (horário de Brasília, de agora). Qualquer outro campo do modelo fica vazio.
-- **Outro agente:** se numa linha aparecer só o nome `Patrícia Costa Ferreira` (qualquer caixa, com ou sem acento;
-  é o único nome reconhecido, outros são ignorados), o agente do documento vira esse nome. Se o nome chegar depois de
+- **Agentes configuráveis:** em Configurações → Documento automático você define o **nome padrão do agente** (sai
+  no documento antes de qualquer outro nome chegar) e a lista de **outros nomes de agente**, cada um com palavras
+  extras opcionais. Sem lista salva valem Patrícia Costa Ferreira e Alice Aquino Zanin (palavra `alice`), como abaixo.
+- **Outro agente (regra):** se numa linha aparecer só o nome `Patrícia Costa Ferreira`, ou a palavra `Alice` em qualquer lugar da
+  mensagem (vira `Alice Aquino Zanin`; qualquer caixa, com ou sem acento, só como palavra inteira; não vale no `NAME`, que é o cliente.
+  No `NOTE`: só `Alice` (ou `Alice Aquino Zanin`) é o agente; se o `NOTE` começa com o mesmo primeiro nome do `NAME`,
+  é o nome mais completo da cliente; qualquer outro texto com a palavra Alice é o agente. Outros nomes são ignorados), o agente do documento vira esse nome. Se o nome chegar depois de
   o documento já ter sido enviado (até 1 minuto depois), o app gera outro documento do mesmo cliente com esse agente,
   **apaga o anterior do chat primeiro** e só então envia o novo (o chat fica sem documento, nunca com o errado
   junto). Se não conseguir apagar, avisa nas Mensagens salvas e envia o corrigido assim mesmo.
@@ -240,6 +281,9 @@ Termo
   `[Gerador]`. Mensagens com esse prefixo, ou que tragam arquivo, nunca disparam nada.
 - **Segurança:** só o chat escolhido é lido; cada mensagem serve a um pedido só; no máximo 10 documentos em 10 minutos.
 - **Só vale com o programa aberto** (use o início automático do Windows). Mensagens recebidas com ele fechado não são lidas.
+- **Notificação do Windows:** a cada documento enviado (ou corrigido) aparece um aviso do Windows com o nome do cliente
+  e o agente. É um toast disparado pelo PowerShell, sem programa extra; se o Windows estiver em "Não incomodar" ou
+  com as notificações do PowerShell desligadas, o aviso não aparece (o documento sai do mesmo jeito).
 - **Teste sem risco:** escolha "Mensagens salvas" como chat e escreva a mensagem para você mesmo.
 - A escuta usa uma conexão permanente com o Telegram (a mesma dos botões de envio, para o login não ser derrubado).
   O estado aparece em Configurações e na página Saúde. A leitura é por regras fixas, no seu computador: nenhuma

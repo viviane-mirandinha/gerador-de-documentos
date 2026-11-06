@@ -1,9 +1,12 @@
 import { buildAutoDocument } from "./auto-document"
 import { findAgent, RequestTracker, WINDOW_MS, type Ready } from "./auto-request"
 import { readAutomation, writeAutomation, type AutomationConfig } from "./automation-config"
+import { lookupCpf } from "./cpfhub"
 import { convertDocxToPdf } from "./converter"
 import { AppError } from "./errors"
+import { formatCpf } from "./format"
 import { recordHistory } from "./history"
+import { notifyWindows } from "./notify"
 import {
   deleteSentMessage,
   isListening,
@@ -21,7 +24,7 @@ import { normalize } from "./words"
 
 // Documento automático: escuta UM chat do Telegram e, quando chega "termo"/"confidencialidade" com nome e CPF,
 // gera o PDF do modelo e o envia no mesmo chat. Se logo depois chegar o nome de um agente reconhecido (veja
-// KNOWN_AGENTS), o documento é refeito com esse agente e o anterior é apagado do chat.
+// os agentes da configuração), o documento é refeito com esse agente e o anterior é apagado do chat.
 // Avisos de problema vão para as Mensagens salvas.
 
 /** Toda mensagem de aviso começa assim, e mensagens assim nunca disparam nada (evita laço). */
@@ -93,7 +96,9 @@ function log(level: AutomationEvent["level"], text: string): void {
 }
 
 function describe(error: unknown): string {
-  return error instanceof AppError ? error.message : "Erro inesperado."
+  // Pelo nome também: o servidor empacotado pode ter mais de uma cópia da classe AppError.
+  const known = error instanceof AppError || (error instanceof Error && (error.name === "AppError" || error.name === "LookupError"))
+  return known ? (error as Error).message : "Erro inesperado."
 }
 
 export function automationStatus(): { status: AutomationStatus; detail?: string; events: AutomationEvent[] } {
@@ -157,6 +162,19 @@ async function rememberAccessHash(config: AutomationConfig, accessHash: string |
   state().config = next
 }
 
+/** Nome completo (ao menos nome e sobrenome, só letras) da apicpf para o CPF, ou o motivo de não ter vindo. */
+async function fullNameFromApicpf(cpf: string): Promise<{ name: string; cached: boolean } | { reason: string }> {
+  try {
+    const { data, cached } = await lookupCpf(cpf, "apicpf")
+    const name = data.name.trim().replace(/\s+/g, " ")
+    if (!/^[\p{L}][\p{L}'’.\- ]*$/u.test(name)) return { reason: "A apicpf devolveu um nome com caracteres estranhos." }
+    if (name.split(" ").length < 2) return { reason: "A apicpf devolveu só uma palavra, sem o nome completo." }
+    return { name, cached: cached === true }
+  } catch (error) {
+    return { reason: describe(error) }
+  }
+}
+
 async function generate(config: AutomationConfig, ready: Ready, at: number): Promise<void> {
   if (!(await allowRun())) return
   try {
@@ -164,18 +182,39 @@ async function generate(config: AutomationConfig, ready: Ready, at: number): Pro
     if (!telegram) throw new AppError("telegram_not_configured", "O Telegram não está configurado.", 503)
     if (!config.chat) throw new AppError("bad_request", "Nenhum chat escolhido.")
     const agent = ready.agent ?? config.agent
-    const { templateName, doc, pdf } = await produce(config, { name: ready.name, cpf: ready.cpf, agent })
+    // Só NAME e CPF (sem "nome puxado" nem nome mais completo no NOTE): confere o nome completo na apicpf.
+    let name = ready.name
+    let lookupFailure: string | undefined
+    if (config.lookupName && (ready.nameSource === "name" || ready.nameSource === "free")) {
+      const found = await fullNameFromApicpf(ready.cpf)
+      if ("name" in found) {
+        name = found.name
+        log("ok", found.cached ? "Nome completo vindo do cache (consulta anterior na apicpf)." : "Nome completo obtido na apicpf.")
+      } else {
+        lookupFailure = found.reason
+      }
+    }
+    const { templateName, doc, pdf } = await produce(config, { name, cpf: ready.cpf, agent })
     const sent = await sendPdfToTelegram(telegram, config.chat, pdf, doc.fileName, doc.caption)
     const st = state()
-    st.docs.unshift({ at, messageId: sent.messageId, name: ready.name, cpf: ready.cpf, agent, chat: config.chat })
+    st.docs.unshift({ at, messageId: sent.messageId, name, cpf: ready.cpf, agent, chat: config.chat })
     st.docs.length = Math.min(st.docs.length, MAX_DOCS)
     await recordHistory({
       document: templateName.replace(/\.docx$/i, ""),
-      client: ready.name,
+      client: name,
       action: "telegram",
       destination: `Automático - ${config.chat.title}`,
     })
-    log("ok", `Documento enviado: ${ready.name}`)
+    log("ok", `Documento enviado: ${name}`)
+    void notifyWindows("Documento automático enviado", `${name} · ${agent}`)
+    if (lookupFailure) {
+      // O documento já saiu com o NAME: avisa o motivo e pede a conferência à mão.
+      log("warn", `Nome não confirmado na apicpf: ${lookupFailure}`)
+      void notifyWindows("Nome não encontrado na APICPF", `${name}: ${lookupFailure} Busque o nome manualmente.`)
+      await notify(
+        `⚠️ Não consegui o nome completo de ${name} na apicpf (CPF ${formatCpf(ready.cpf).text}): ${lookupFailure} O documento saiu com o nome do NAME. Busque o nome manualmente e confira o documento.`,
+      )
+    }
     await rememberAccessHash(config, sent.accessHash)
   } catch (error) {
     log("error", `Falhou para ${ready.name}: ${describe(error)}`)
@@ -213,6 +252,7 @@ async function correctAgent(config: AutomationConfig, agent: string, arrivedAt: 
       destination: `Automático - ${doc.chat.title} (agente corrigido)`,
     })
     log("ok", `Agente corrigido para ${agent}: ${doc.name}`)
+    void notifyWindows("Documento automático corrigido", `${doc.name} · ${agent}`)
     await rememberAccessHash(config, sent.accessHash)
   } catch (error) {
     log("error", `Não consegui corrigir o agente de ${doc.name}: ${describe(error)}`)
@@ -239,7 +279,7 @@ function onMessage(message: IncomingMessage): void {
     return
   }
   // Nome de agente chegando depois de um documento já enviado: roda depois do que estiver em andamento.
-  const agent = findAgent(message.text)
+  const agent = findAgent(message.text, config.agents)
   if (agent) {
     st.chain = st.chain
       .then(async () => {
@@ -290,7 +330,7 @@ export async function startAutomation(): Promise<void> {
   }
 
   st.status = "connecting"
-  st.tracker = new RequestTracker()
+  st.tracker = new RequestTracker(WINDOW_MS, config.agents)
   try {
     st.ownId = await startListening(telegram, onMessage)
     st.status = "listening"

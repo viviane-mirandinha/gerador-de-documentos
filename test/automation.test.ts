@@ -4,7 +4,7 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { buildAutoDocument } from "@/lib/auto-document"
-import { DEFAULT_AGENT, parseAutomation, readAutomation, writeAutomation } from "@/lib/automation-config"
+import { DEFAULT_AGENT, DEFAULT_AGENTS, parseAutomation, readAutomation, writeAutomation } from "@/lib/automation-config"
 import type { TemplateField } from "@/lib/fields"
 
 const field = (name: string, type: TemplateField["type"], autoFill: TemplateField["autoFill"] = null): TemplateField => ({
@@ -84,8 +84,33 @@ describe("configuração do documento automático", () => {
       enabled: false,
       chat: null,
       agent: DEFAULT_AGENT,
+      agents: DEFAULT_AGENTS,
+      template: "confidencialidade.docx",
+      lookupName: true,
+    })
+  })
+
+  it("grava a lista de agentes limpando espaços, palavras vazias e repetidas", async () => {
+    const saved = await writeAutomation({
+      enabled: false,
+      chat: null,
+      agent: "A B",
+      agents: [{ name: "  Maria   Souza ", words: [" mari ", "", "MARI", "ma"] }],
       template: "confidencialidade.docx",
     })
+    expect(saved.agents).toEqual([{ name: "Maria Souza", words: ["mari", "ma"] }])
+    expect((await readAutomation()).agents).toEqual(saved.agents)
+  })
+
+  it("respeita uma lista de agentes vazia", async () => {
+    const saved = await writeAutomation({ enabled: false, chat: null, agent: "A B", agents: [], template: "a.docx" })
+    expect(saved.agents).toEqual([])
+  })
+
+  it("recusa agente sem nome ou repetido", () => {
+    const base = { enabled: false, chat: null, agent: "A B", template: "a.docx" }
+    expect(() => parseAutomation({ ...base, agents: [{ name: " ", words: [] }] })).toThrow(/nome/)
+    expect(() => parseAutomation({ ...base, agents: [{ name: "Ana Lima", words: [] }, { name: "ana lima", words: [] }] })).toThrow(/repetido/)
   })
 
   it("grava e relê, limpando o nome do agente", async () => {

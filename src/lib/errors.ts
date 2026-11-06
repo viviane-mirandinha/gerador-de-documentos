@@ -14,6 +14,8 @@ export type ErrorCode =
   | "telegram_failed"
   | "invalid_destinations"
   | "invalid_automation"
+  | "invalid_cpfhub"
+  | "cpf_lookup"
   | "internal"
 
 /** Erro com mensagem já pronta para mostrar na tela (sem dados do usuário). */

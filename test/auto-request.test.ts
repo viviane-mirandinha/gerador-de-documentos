@@ -181,11 +181,54 @@ describe("mensagens coladas de log e agente", () => {
     ["Patrícia costa ferreira", "Patrícia Costa Ferreira"],
     ["PATRICIA COSTA FERREIRA", "Patrícia Costa Ferreira"],
     ["[29-Oct-26 10:07 AM] Line 2: patricia  costa ferreira.", "Patrícia Costa Ferreira"],
+    ["Alice aquino zanin", "Alice Aquino Zanin"],
+    ["ALICE AQUINO ZANIN", "Alice Aquino Zanin"],
+    ["[29-Oct-26 10:07 AM] Line 2: alice  aquino zanin.", "Alice Aquino Zanin"],
+    ["Alice", "Alice Aquino Zanin"],
+    ["termo, alice", "Alice Aquino Zanin"],
+    ["Alice Souza", "Alice Aquino Zanin"],
+    ["Location: Alice", "Alice Aquino Zanin"],
+    ["NAME: Alice Souza", undefined],
+    ["NAME: Alice Souza\nNOTE: ALICE SOUZA DE LIMA", undefined],
+    ["NAME: Maria Campos\nNOTE: Alice", "Alice Aquino Zanin"],
+    ["NAME: Maria Campos\nNOTE: alice aquino zanin.", "Alice Aquino Zanin"],
+    ["NAME: Maria Campos\nNOTE: pedido da alice", "Alice Aquino Zanin"],
+    ["NAME: Alice Souza\nNOTE: Alice", "Alice Aquino Zanin"],
+    ["NAME: Alice Souza\nNOTE: ALICE SOUZA DE LIMA\nAlice", "Alice Aquino Zanin"],
+    ["Alicerce", undefined],
+    ["Malice", undefined],
     ["Patrícia Souza", undefined],
     ["Maria da Silva", undefined],
     ["Patrícia costa ferreira disse oi", undefined],
   ])("findAgent(%s)", (text, expected) => {
     expect(findAgent(text)).toBe(expected)
+  })
+
+  it("Alice em qualquer lugar da mensagem escolhe o agente, sem atrapalhar nome e CPF do cliente", () => {
+    const out = extractClient(["NAME: Ana Souza\nCPF: 52998224725\nTermo alice"])
+    expect(out.problems).toEqual([])
+    expect(out.name).toBe("Ana Souza")
+    expect(out.agent).toBe("Alice Aquino Zanin")
+  })
+
+  it("cliente que se chama Alice (no NAME) continua sendo o cliente, e não o agente", () => {
+    const out = extractClient(["NAME: Alice Souza\nCPF: 52998224725\nTermo"])
+    expect(out.name).toBe("Alice Souza")
+    expect(out.agent).toBeUndefined()
+  })
+
+  it("NOTE: só Alice (ou o nome completo) é o agente; texto com o primeiro nome do cliente é o nome dele", () => {
+    const bare = extractClient(["NAME: Maria Campos\nCPF: 52998224725\nNOTE: Alice\nTermo"])
+    expect(bare.name).toBe("Maria Campos")
+    expect(bare.agent).toBe("Alice Aquino Zanin")
+
+    const full = extractClient(["NAME: Maria Campos\nCPF: 52998224725\nNOTE: ALICE AQUINO ZANIN\nTermo"])
+    expect(full.name).toBe("Maria Campos")
+    expect(full.agent).toBe("Alice Aquino Zanin")
+
+    const client = extractClient(["NAME: Alice Souza\nCPF: 52998224725\nNOTE: ALICE SOUZA DE LIMA\nTermo"])
+    expect(client.name).toBe("Alice Souza de Lima")
+    expect(client.agent).toBeUndefined()
   })
 
   it("agente em mensagem separada, logo depois, entra no mesmo pedido se ainda não houve documento", () => {

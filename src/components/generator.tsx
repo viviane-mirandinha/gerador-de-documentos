@@ -9,6 +9,7 @@ import {
   Eye,
   FilePlus2,
   LoaderCircle,
+  Search,
   Send,
   Star,
   Undo2,
@@ -25,6 +26,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import type { TemplateField } from "@/lib/fields"
 import { autoFillValue } from "@/lib/autofill"
+import { applyLookup, type CpfHubData, type CpfHubLabels, type CpfHubMapping } from "@/lib/cpfhub-shared"
 import { brasiliaDate, brasiliaDateTime, brasiliaLongDate } from "@/lib/brasilia"
 import { buildPdfFileName, buildTelegramText, resolvePicks, type FileNamePicks } from "@/lib/filename"
 import { formatValue } from "@/lib/format"
@@ -158,6 +160,13 @@ export function Generator() {
   }
   const pdfName = source ? buildPdfFileName(sourceName(source), fields, values, picks) : ""
   const autoPicks = resolvePicks(fields, values)
+  // Botão "Buscar dados" só no CPF do cliente (o mesmo que vai no nome do arquivo), não em CPF de testemunha etc.
+  const lookupField = resolvePicks(fields, values, picks).cpf?.name
+  // A consulta tem duas fontes: a 1ª é a apicpf; se falhar, o botão passa a oferecer a CPFHub (só se o usuário clicar).
+  // `digits` é o CPF a que o resultado se refere: mudou o CPF, o resultado e a oferta somem.
+  const [lookup, setLookup] = useState<{ busy: boolean; ok?: boolean; text?: string; digits?: string; offerCpfhub?: boolean }>({
+    busy: false,
+  })
   const telegramText = source ? buildTelegramText(sourceName(source), fields, values, picks) : ""
   const [telegramCopied, setTelegramCopied] = useState(false)
   const [telegram, setTelegram] = useState<TelegramStatus | null>(null)
@@ -285,6 +294,7 @@ export function Generator() {
   function reset() {
     setNameChoice("auto")
     setCpfChoice("auto")
+    setLookup({ busy: false })
     setStep(0)
     setSource(null)
     setFields([])
@@ -417,6 +427,75 @@ export function Generator() {
     clearDraft(name)
     lastRunValues.current = JSON.stringify(draftValues(fields, values))
     setRestored(null)
+  }
+
+  /**
+   * Consulta o CPF digitado (pelo servidor) e preenche os campos que a configuração indica. A 1ª fonte é a apicpf;
+   * a CPFHub só é consultada quando `provider` é "cpfhub", ou seja, depois de o usuário clicar no botão trocado.
+   */
+  async function lookupCpfData(cpfFieldName: string, provider: "apicpf" | "cpfhub") {
+    const digits = (values[cpfFieldName] ?? "").replace(/\D/g, "")
+    setLookup({ busy: true, digits, offerCpfhub: provider === "cpfhub" })
+    try {
+      const response = await fetch("/api/cpfhub/lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cpf: values[cpfFieldName] ?? "", provider }),
+      })
+      if (!response.ok) {
+        let message = "Algo deu errado. Tente de novo."
+        let fallback = false
+        try {
+          const body = (await response.json()) as { message?: string; fallback?: boolean }
+          if (body.message) message = body.message
+          fallback = body.fallback === true
+        } catch {
+          /* corpo não era JSON */
+        }
+        const offer = provider === "apicpf" && fallback
+        setLookup({
+          busy: false,
+          ok: false,
+          digits,
+          offerCpfhub: offer,
+          text: offer ? `${message} Se quiser, clique em "Buscar na CPFHub.io" (gasta 1 crédito).` : message,
+        })
+        return
+      }
+      const result = (await response.json()) as {
+        data: CpfHubData
+        provider: "apicpf" | "cpfhub"
+        credits?: number
+        cached?: boolean
+        mapping: CpfHubMapping
+        labels: CpfHubLabels
+      }
+      const fill = applyLookup(fields, result.data, result.mapping, result.labels)
+      const names = Object.keys(fill)
+      if (names.length > 0) {
+        setValues((current) => ({ ...current, ...fill }))
+        setCaps({})
+        setConfirmEmpty(false)
+      }
+      const labels = names.map((name) => fields.find((f) => f.name === name)?.label ?? name)
+      const source = result.provider === "apicpf" ? "apicpf.com" : "CPFHub.io"
+      const credits = result.cached
+        ? " (já consultado antes, sem gastar nada)"
+        : result.credits !== undefined
+          ? ` Créditos externos na apicpf: ${result.credits}.`
+          : ""
+      setLookup({
+        busy: false,
+        ok: true,
+        digits,
+        text:
+          names.length > 0
+            ? `Preenchido (${source}): ${labels.join(", ")}.${credits}`
+            : `Achei o cadastro na ${source}, mas nenhum campo do modelo bate com os nomes de Configurações.`,
+      })
+    } catch {
+      setLookup({ busy: false, ok: false, digits, text: "Não consegui falar com o servidor local. Ele está rodando?" })
+    }
   }
 
   function fillClient(client: LastClient) {
@@ -884,6 +963,30 @@ export function Generator() {
                     </Button>,
                   )
                 }
+                const cpfDigits = value.replace(/\D/g, "")
+                const lookupHere = field.name === lookupField && lookup.digits === cpfDigits
+                // Segunda busca: só depois de a 1ª falhar para este CPF, com outro texto e outra cor.
+                const secondSearch = lookupHere && lookup.offerCpfhub === true
+                if (field.name === lookupField) {
+                  quick.push(
+                    <Button
+                      key="buscar-cpf"
+                      type="button"
+                      variant="outline"
+                      disabled={lookup.busy}
+                      className={cn(secondSearch && "border-amber-500 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25")}
+                      title={
+                        secondSearch
+                          ? "Consulta o CPF na CPFHub.io (gasta 1 crédito se achar)"
+                          : "Consulta o CPF na apicpf.com e preenche nome, data de nascimento, idade e sexo"
+                      }
+                      onClick={() => void lookupCpfData(field.name, secondSearch ? "cpfhub" : "apicpf")}
+                    >
+                      {lookup.busy ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : <Search data-icon="inline-start" />}
+                      {secondSearch ? "Buscar na CPFHub.io (1 crédito)" : "Buscar dados"}
+                    </Button>,
+                  )
+                }
                 const buttons = quick.length > 0 && <div className="flex flex-wrap gap-2">{quick}</div>
                 return (
                   <div key={field.name} className="space-y-1.5">
@@ -913,6 +1016,14 @@ export function Generator() {
                         />
                         {buttons}
                       </div>
+                    )}
+                    {field.name === lookupField && lookup.text && lookup.digits === value.replace(/\D/g, "") && (
+                      <p
+                        role={lookup.ok ? "status" : "alert"}
+                        className={cn("text-sm", lookup.ok ? "text-emerald-400" : lookup.offerCpfhub ? "text-amber-300" : "text-destructive")}
+                      >
+                        {lookup.text}
+                      </p>
                     )}
                     <p className="font-mono text-xs text-muted-foreground">{`{{${field.name}}}`}</p>
                   </div>

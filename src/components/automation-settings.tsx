@@ -1,6 +1,6 @@
 "use client"
 
-import { CircleAlert, CircleCheck, LoaderCircle, Radio } from "lucide-react"
+import { CircleAlert, CircleCheck, LoaderCircle, Plus, Radio, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { ChatPicker } from "@/components/chat-picker"
@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { AutomationConfig } from "@/lib/automation-config"
-import { DEFAULT_AGENT, MAX_AGENT_LENGTH } from "@/lib/automation-shared"
+import { DEFAULT_AGENT, MAX_AGENT_LENGTH, MAX_AGENTS } from "@/lib/automation-shared"
 import type { AutomationEvent, AutomationStatus } from "@/lib/automation"
 import { KIND_LABEL, type ChatInfo } from "@/lib/telegram-destinations"
 import { cn } from "@/lib/utils"
@@ -40,6 +40,16 @@ const STATUS_TEXT: Record<AutomationStatus, string> = {
   error: "Com problema",
 }
 
+/** Um agente na tela: as palavras ficam num texto só, separadas por vírgula. */
+interface AgentRow {
+  name: string
+  words: string
+}
+
+const toRows = (agents: AutomationConfig["agents"]): AgentRow[] => agents.map((a) => ({ name: a.name, words: a.words.join(", ") }))
+const fromRows = (rows: AgentRow[]) =>
+  rows.map((row) => ({ name: row.name, words: row.words.split(/[,;\n]/).map((w) => w.trim()).filter(Boolean) }))
+
 const TIME = new Intl.DateTimeFormat("pt-BR", { timeStyle: "short", dateStyle: "short", timeZone: "America/Sao_Paulo" })
 
 export function AutomationSettings() {
@@ -48,8 +58,10 @@ export function AutomationSettings() {
   const [templates, setTemplates] = useState<string[]>([])
   const [chat, setChat] = useState<ChatInfo | null>(null)
   const [agent, setAgent] = useState(DEFAULT_AGENT)
+  const [agents, setAgents] = useState<AgentRow[]>([])
   const [template, setTemplate] = useState("")
   const [enabled, setEnabled] = useState(false)
+  const [lookupName, setLookupName] = useState(true)
   const [changing, setChanging] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -72,8 +84,10 @@ export function AutomationSettings() {
         setSnapshot(data)
         setChat(data.config.chat)
         setAgent(data.config.agent)
+        setAgents(toRows(data.config.agents))
         setTemplate(data.config.template)
         setEnabled(data.config.enabled)
+        setLookupName(data.config.lookupName)
         setTemplates(list.templates.map((t) => t.name))
       })
       .catch((e: unknown) => {
@@ -102,7 +116,7 @@ export function AutomationSettings() {
       const response = await fetch("/api/telegram/automation", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled, chat, agent, template }),
+        body: JSON.stringify({ enabled, chat, agent, agents: fromRows(agents), template, lookupName }),
       })
       if (!response.ok) {
         setError(await readError(response))
@@ -111,6 +125,7 @@ export function AutomationSettings() {
       const data = (await response.json()) as Snapshot
       setSnapshot(data)
       setChat(data.config.chat)
+      setAgents(toRows(data.config.agents))
       setChanging(false)
       setJustSaved(true)
     } catch {
@@ -199,7 +214,7 @@ export function AutomationSettings() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="auto-agente">Nome do agente</Label>
+                <Label htmlFor="auto-agente">Nome padrão do agente</Label>
                 <Input
                   id="auto-agente"
                   autoComplete="off"
@@ -210,6 +225,9 @@ export function AutomationSettings() {
                     setJustSaved(false)
                   }}
                 />
+                <p className="text-xs text-muted-foreground">
+                  Sai no documento assim que ele é gerado, antes de qualquer outro nome chegar nas mensagens.
+                </p>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="auto-modelo">Modelo do documento</Label>
@@ -231,6 +249,92 @@ export function AutomationSettings() {
                 </select>
               </div>
             </div>
+
+            <div className="space-y-3 rounded-lg border p-3">
+              <div>
+                <p className="text-sm font-medium">Outros nomes de agente</p>
+                <p className="text-xs text-muted-foreground">
+                  Se o nome completo vier sozinho numa linha (ou com &ldquo;Agente&rdquo; na frente), ou uma das
+                  palavras extras vier em qualquer lugar que não seja o nome do cliente, o documento é refeito com esse
+                  agente e o anterior é apagado do chat.
+                </p>
+              </div>
+              {agents.length === 0 && <p className="text-sm text-muted-foreground">Nenhum agente na lista.</p>}
+              {agents.map((row, index) => (
+                <div key={index} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                  <div className="space-y-1.5">
+                    <Label htmlFor={`auto-ag-nome-${index}`}>Nome completo</Label>
+                    <Input
+                      id={`auto-ag-nome-${index}`}
+                      autoComplete="off"
+                      maxLength={MAX_AGENT_LENGTH}
+                      value={row.name}
+                      onChange={(e) => {
+                        setAgents((list) => list.map((r, i) => (i === index ? { ...r, name: e.target.value } : r)))
+                        setJustSaved(false)
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor={`auto-ag-palavras-${index}`}>Palavras extras (opcional)</Label>
+                    <Input
+                      id={`auto-ag-palavras-${index}`}
+                      autoComplete="off"
+                      placeholder="ex.: alice, ali"
+                      value={row.words}
+                      onChange={(e) => {
+                        setAgents((list) => list.map((r, i) => (i === index ? { ...r, words: e.target.value } : r)))
+                        setJustSaved(false)
+                      }}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label={`Remover ${row.name || "agente"}`}
+                    onClick={() => {
+                      setAgents((list) => list.filter((_, i) => i !== index))
+                      setJustSaved(false)
+                    }}
+                  >
+                    <Trash2 aria-hidden="true" />
+                  </Button>
+                </div>
+              ))}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={agents.length >= MAX_AGENTS}
+                onClick={() => {
+                  setAgents((list) => [...list, { name: "", words: "" }])
+                  setJustSaved(false)
+                }}
+              >
+                <Plus data-icon="inline-start" aria-hidden="true" />
+                Adicionar agente
+              </Button>
+            </div>
+
+            <label className="flex items-start gap-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={lookupName}
+                onChange={(e) => {
+                  setLookupName(e.target.checked)
+                  setJustSaved(false)
+                }}
+                className="mt-0.5 size-4 accent-[var(--color-primary)]"
+              />
+              <span>
+                Buscar o nome completo na apicpf.com quando o pedido vier só com NAME e CPF
+                <span className="block text-xs text-muted-foreground">
+                  Se a apicpf não devolver o nome completo, o documento sai com o NAME e você recebe um aviso para
+                  buscar o nome à mão. Precisa da chave da apicpf em &ldquo;Consulta de CPF&rdquo;.
+                </span>
+              </span>
+            </label>
 
             <label className="flex items-center gap-2.5 text-sm">
               <input
@@ -275,11 +379,15 @@ Termo`}</pre>
               <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
                 <li>A palavra pode estar em qualquer lugar, e em outra mensagem até 1 minuto antes ou depois.</li>
                 <li>
+                  Se vier o campo <span className="font-mono">nome puxado</span> com o nome completo, o documento usa esse
+                  nome; vazio ou incompleto, usa o <span className="font-mono">NAME</span>.
+                </li>
+                <li>
                   Se o <span className="font-mono">NOTE</span> tiver o mesmo primeiro nome e um nome mais completo, ele é usado.
                 </li>
                 <li>
-                  Se logo depois vier só o nome <span className="font-medium">Patrícia Costa Ferreira</span>, o documento
-                  é refeito com esse agente e o anterior é apagado do chat.
+                  Se logo depois vier o nome de um agente da lista acima (ou uma das palavras extras dele, fora do nome do
+                  cliente), o documento é refeito com esse agente e o anterior é apagado do chat.
                 </li>
                 <li>Nome todo em maiúsculas vira &ldquo;Nome Próprio&rdquo;. O CPF precisa ser válido.</li>
                 <li>Se faltar algo, nada é gerado e o motivo chega nas suas Mensagens salvas.</li>
