@@ -214,3 +214,51 @@ Termo`
     expect(extractClient(["NAME: Sandra Amarilles\nCPF: 13643507852\nTermo"]).name).toBe("Sandra Amarilles")
   })
 })
+
+describe("parte do nome do agente", () => {
+  const agents = [
+    { name: "Patrícia Costa Ferreira", words: [] },
+    { name: "Alice Aquino Zanin", words: ["alice"] },
+    { name: "Gabriel Carneiro de Oliveira", words: [] },
+  ]
+  const message = [
+    "NAME: MARIA DO ROSARIO BASILIO DA SILVA",
+    "CPF : 25851621842",
+    "Location: ",
+    "Age: 19661115",
+    "Occupation: ",
+    "Ph: 011988239670",
+    "Line 1 number: 203109",
+    "nome puxado: Maria do Rosario Basilio da Silva",
+    "NOTE:",
+    "Termo",
+    "Gabriel Carneiro",
+  ].join("\n")
+
+  it("mensagem com 'Gabriel Carneiro' escolhe o agente Gabriel e mantém o cliente", () => {
+    const out = extractClient([message], agents)
+    expect(out.problems).toEqual([])
+    expect(out.name).toBe("Maria do Rosario Basilio da Silva")
+    expect(out.cpf).toBe("25851621842")
+    expect(out.agent).toBe("Gabriel Carneiro de Oliveira")
+  })
+
+  it.each([
+    ["Gabriel Carneiro", "Gabriel Carneiro de Oliveira"],
+    ["gabriel oliveira", "Gabriel Carneiro de Oliveira"],
+    ["Agente Gabriel", "Gabriel Carneiro de Oliveira"],
+    ["NAME: Ana Souza\nNOTE: Gabriel Carneiro", "Gabriel Carneiro de Oliveira"],
+    ["Patrícia Costa", "Patrícia Costa Ferreira"],
+    ["Carneiro Gabriel", undefined],
+    ["Gabriel Souza", undefined],
+    ["Gabriel Carneiro 123", undefined],
+  ])("findAgent(%j)", (text, expected) => {
+    expect(findAgent(text, agents)).toBe(expected)
+  })
+
+  it("não confunde com o nome do cliente", () => {
+    const out = extractClient(["NAME: Gabriel Carneiro Souza\nCPF: 52998224725\nTermo\nGabriel Carneiro"], agents)
+    expect(out.name).toBe("Gabriel Carneiro Souza")
+    expect(out.agent).toBeUndefined()
+  })
+})

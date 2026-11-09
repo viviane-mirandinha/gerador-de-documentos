@@ -40,14 +40,49 @@ export function isValidCpf(digits: string): boolean {
  */
 export const KNOWN_AGENTS = DEFAULT_AGENTS.map((agent) => agent.name)
 
-/** Se a linha é só o nome de um agente reconhecido (sem acento/maiúscula), devolve o nome certo. Vale também
- * com "Agente" na frente: "Agente Patrícia costa ferreira", "Agente: Alice Aquino Zanin". */
-export function knownAgentLine(line: string, agents: AgentDef[] = DEFAULT_AGENTS): string | undefined {
+/** Conectivos de nome ("de", "da"...): não contam na comparação com parte do nome do agente. */
+const NAME_LINKS = new Set(["de", "da", "do", "das", "dos", "e"])
+
+/** Palavras do nome (sem acento/caixa/conectivos): "Gabriel Carneiro de Oliveira" → gabriel, carneiro, oliveira. */
+function nameWords(text: string): string[] {
+  return fold(text)
+    .split(/[^\p{L}'’]+/u)
+    .filter((w) => w && !NAME_LINKS.has(w))
+}
+
+/** Nome do cliente nas mensagens: o primeiro nome e todas as palavras do nome (para não confundir com o agente). */
+export interface ClientName {
+  first?: string
+  words: Set<string>
+}
+
+/**
+ * Se a linha é só o nome de um agente reconhecido (sem acento/maiúscula), devolve o nome certo. Vale também
+ * com "Agente" na frente: "Agente Patrícia costa ferreira", "Agente: Alice Aquino Zanin".
+ * Vale ainda parte do nome, começando pelo primeiro nome ("Gabriel Carneiro", "Gabriel"), desde que só um agente
+ * combine e a linha não seja o nome do cliente.
+ */
+export function knownAgentLine(
+  line: string,
+  agents: AgentDef[] = DEFAULT_AGENTS,
+  client?: ClientName,
+): string | undefined {
   const text = fold(line.replace(/\s+/g, " ").trim().replace(/[.,;:!]+$/, "")).replace(
     /^(?:agente|agent)(?:\s*[:\-–]\s*|\s+)/,
     "",
   )
-  return agents.find((agent) => fold(agent.name.replace(/\s+/g, " ").trim()) === text)?.name
+  const exact = agents.find((agent) => fold(agent.name.replace(/\s+/g, " ").trim()) === text)?.name
+  if (exact) return exact
+  // Parte do nome: só letras (sem números nem outros sinais), primeiro nome igual e o resto do nome do agente.
+  if (!/^[\p{L}'’ ]+$/u.test(text)) return undefined
+  const words = nameWords(text)
+  if (words.length === 0) return undefined
+  if (client && words.every((w) => client.words.has(w))) return undefined
+  const matches = agents.filter((agent) => {
+    const own = nameWords(agent.name)
+    return own[0] === words[0] && words.every((w) => own.includes(w))
+  })
+  return matches.length === 1 ? matches[0].name : undefined
 }
 
 /**
@@ -72,19 +107,25 @@ function aliasesOf(agents: AgentDef[]) {
 /** Rótulo sem acento, caixa nem `_`: "Nome_Puxado" → "nome puxado". */
 const labelKey = (raw: string) => fold(raw).replace(/[_\s]+/g, " ").trim()
 
-/** Primeiro nome (sem acento/caixa) do cliente: o do "nome puxado", se houver, senão o do primeiro rótulo NAME. */
-function clientFirstName(texts: string[]): string | undefined {
+/** Nome do cliente: o primeiro nome vem do "nome puxado", se houver, senão do primeiro rótulo NAME; as palavras, de todos. */
+function clientOf(texts: string[]): ClientName {
+  let pulledFirst: string | undefined
   let named: string | undefined
+  const words = new Set<string>()
   for (const text of texts) {
     for (const rawLine of text.split(/\r?\n/)) {
       const match = LABEL.exec(stripPrefix(rawLine))
       if (!match || !match[2].trim()) continue
+      const isPulled = PULLED_LABELS.has(labelKey(match[1]))
+      const isName = NAME_LABELS.has(fold(match[1]).trim())
+      if (!isPulled && !isName) continue
+      for (const w of nameWords(match[2])) words.add(w)
       const first = fold(match[2].trim().split(/\s+/)[0])
-      if (PULLED_LABELS.has(labelKey(match[1]))) return first
-      if (named === undefined && NAME_LABELS.has(fold(match[1]).trim())) named = first
+      if (isPulled) pulledFirst ??= first
+      else named ??= first
     }
   }
-  return named
+  return { first: pulledFirst ?? named, words }
 }
 
 /**
@@ -92,9 +133,10 @@ function clientFirstName(texts: string[]): string | undefined {
  * No NAME nunca (é o cliente). No NOTE: só "Alice" ou o nome completo do agente valem; um texto com o mesmo primeiro
  * nome do cliente é o nome mais completo dele (cliente chamada Alice); qualquer outro texto com a palavra vale.
  */
-function agentInLine(line: string, clientFirst: string | undefined, agents: AgentDef[]): string | undefined {
+function agentInLine(line: string, client: ClientName, agents: AgentDef[]): string | undefined {
   const aliases = aliasesOf(agents)
-  const exact = knownAgentLine(line, agents)
+  const clientFirst = client.first
+  const exact = knownAgentLine(line, agents, client)
   if (exact) return exact
   let body = line
   const label = LABEL.exec(line)
@@ -106,7 +148,7 @@ function agentInLine(line: string, clientFirst: string | undefined, agents: Agen
       const alone = fold(value.replace(/\s+/g, " ").replace(/[.,;:!]+$/, ""))
       const bare = aliases.find((alias) => alias.word === alone)
       if (bare) return bare.agent
-      const known = knownAgentLine(value, agents)
+      const known = knownAgentLine(value, agents, client)
       if (known) return known
       if (clientFirst && fold(value.split(/\s+/)[0] ?? "") === clientFirst) return undefined
       body = value
@@ -120,10 +162,10 @@ function agentInLine(line: string, clientFirst: string | undefined, agents: Agen
 export function findAgent(
   text: string,
   agents: AgentDef[] = DEFAULT_AGENTS,
-  clientFirst = clientFirstName([text]),
+  client: ClientName = clientOf([text]),
 ): string | undefined {
   for (const line of text.split(/\r?\n/)) {
-    const agent = agentInLine(stripPrefix(line), clientFirst, agents)
+    const agent = agentInLine(stripPrefix(line), client, agents)
     if (agent) return agent
   }
   return undefined
@@ -180,12 +222,12 @@ const CPF_LOOSE = /(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)/g
 export function parseMessage(
   text: string,
   agents: AgentDef[] = DEFAULT_AGENTS,
-  clientFirst = clientFirstName([text]),
+  client: ClientName = clientOf([text]),
 ): ParsedMessage {
   const out: ParsedMessage = { cpfLabeled: [], cpfLoose: [], free: [] }
   for (const rawLine of text.split(/\r?\n/)) {
     const line = stripPrefix(rawLine)
-    if (agentInLine(line, clientFirst, agents)) {
+    if (agentInLine(line, client, agents)) {
       // Linha do agente: não é nome do cliente, mas um CPF escrito nela ainda vale.
       for (const found of line.matchAll(CPF_LOOSE)) out.cpfLoose.push(found[0])
       continue
@@ -264,10 +306,10 @@ export interface Extracted {
  * NOTE trouxer um nome mais completo com o MESMO primeiro nome, usa o do NOTE.
  */
 export function extractClient(texts: string[], agents: AgentDef[] = DEFAULT_AGENTS): Extracted {
-  const clientFirst = clientFirstName(texts)
-  const parsed = texts.map((text) => parseMessage(text, agents, clientFirst))
+  const client = clientOf(texts)
+  const parsed = texts.map((text) => parseMessage(text, agents, client))
   const problems: string[] = []
-  const agent = texts.map((text) => findAgent(text, agents, clientFirst)).find((a) => a)
+  const agent = texts.map((text) => findAgent(text, agents, client)).find((a) => a)
 
   // nome
   const nameRaw = parsed.map((p) => p.name).find((v) => v)
