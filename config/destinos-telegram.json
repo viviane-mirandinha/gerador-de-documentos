@@ -11,6 +11,18 @@
         "username": "thisisline2",
         "accessHash": "36027845481666709"
       }
+    },
+    {
+      "id": "ca3e4536-b7e7-481b-a4e3-d8df37dadb2c",
+      "label": "Will",
+      "color": "violeta",
+      "chat": {
+        "id": "6666599502",
+        "title": "Will",
+        "kind": "user",
+        "username": "will307",
+        "accessHash": "4747308124288348878"
+      }
     }
   ]
 }

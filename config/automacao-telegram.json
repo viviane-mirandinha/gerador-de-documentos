@@ -12,21 +12,30 @@
     {
       "name": "Patrícia Costa Ferreira",
       "words": [
-        "patricia patrícia"
+        "patricia",
+        "patricia costa",
+        "patricia costa ferreira"
       ]
     },
     {
       "name": "Alice Aquino Zanin",
       "words": [
-        "alice"
+        "alice",
+        "alice aquino",
+        "alice aquino zanin",
+        "alice zanin"
       ]
     },
     {
       "name": "Gabriel Carneiro de Oliveira",
       "words": [
-        "leonardo"
+        "gabriel",
+        "gabriel carneiro",
+        "gabriel carneiro de oliveira",
+        "gabriel de oliveira"
       ]
     }
   ],
-  "template": "confidencialidade.docx"
+  "template": "confidencialidade.docx",
+  "lookupName": true
 }
