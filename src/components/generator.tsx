@@ -188,6 +188,13 @@ export function Generator() {
   // Cada pedido de prévia tem um número; resposta de um pedido antigo (ex.: usuário voltou a editar) é descartada.
   const previewRun = useRef(0)
   const lastRunValues = useRef<string | null>(null)
+  // Versão (data + tamanho) do modelo da pasta que está aberto: muda quando ele é editado e salvo.
+  const openStamp = useRef<string | null>(null)
+  const liveRef = useRef<{ source: Source | null; step: number; busy: string | null }>({ source: null, step: 0, busy: null })
+
+  useEffect(() => {
+    liveRef.current = { source, step, busy }
+  })
 
   const loadFolder = useCallback(async () => {
     try {
@@ -200,19 +207,53 @@ export function Generator() {
     }
   }, [])
 
-  // Lê a pasta ao abrir a página.
+  // Mantém a lista e o modelo aberto em dia com a pasta: ao abrir, ao voltar para a aba e a cada 3 s.
+  // Se o modelo aberto foi editado e salvo, relê os campos sem perder o que já foi digitado.
   useEffect(() => {
     let cancelled = false
-    fetch("/api/templates", { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error())))
-      .then((data: { dir: string; templates: FolderTemplate[] }) => {
-        if (!cancelled) setFolder(data)
-      })
-      .catch(() => {
+    let running = false
+    const stampOf = (t: FolderTemplate) => `${t.modifiedAt}|${t.size}`
+    async function sync() {
+      if (running || document.visibilityState !== "visible") return
+      running = true
+      try {
+        const response = await fetch("/api/templates", { cache: "no-store" })
+        if (!response.ok) throw new Error()
+        const data = (await response.json()) as { dir: string; templates: FolderTemplate[] }
+        if (cancelled) return
+        setFolder((current) => (JSON.stringify(current) === JSON.stringify(data) ? current : data))
+        setFolderError(false)
+        const { source: open, step: openStep, busy: openBusy } = liveRef.current
+        if (open?.kind !== "folder" || openStep !== 1 || openBusy !== null) return
+        const found = data.templates.find((t) => t.name === open.name)
+        if (!found || openStamp.current === null || stampOf(found) === openStamp.current) return
+        const body = new FormData()
+        body.append("template", open.name)
+        const fieldsResponse = await fetch("/api/fields", { method: "POST", body })
+        if (!fieldsResponse.ok || cancelled) return
+        const fresh = (await fieldsResponse.json()) as { fields: TemplateField[] }
+        if (cancelled) return
+        openStamp.current = stampOf(found)
+        setFields(fresh.fields)
+        setValues((current) =>
+          Object.fromEntries(fresh.fields.map((f) => [f.name, current[f.name] ?? (f.autoFill ? autoFillValue(f.autoFill, new Date()) : "")])),
+        )
+        dropPreview()
+      } catch {
         if (!cancelled) setFolderError(true)
-      })
+      } finally {
+        running = false
+      }
+    }
+    void sync()
+    const timer = setInterval(() => void sync(), 3000)
+    window.addEventListener("focus", sync)
+    document.addEventListener("visibilitychange", sync)
     return () => {
       cancelled = true
+      clearInterval(timer)
+      window.removeEventListener("focus", sync)
+      document.removeEventListener("visibilitychange", sync)
     }
   }, [])
 
@@ -336,6 +377,8 @@ export function Generator() {
         return
       }
       const data = (await response.json()) as { fields: TemplateField[] }
+      const info = next.kind === "folder" ? folder?.templates.find((t) => t.name === next.name) : undefined
+      openStamp.current = info ? `${info.modifiedAt}|${info.size}` : null
       const loaded = await presetsRequest
       if (loaded) setPresets(loaded.presets)
       setSource(next)
