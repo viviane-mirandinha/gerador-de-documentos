@@ -108,4 +108,15 @@ describe("texto para o Telegram", () => {
   it("sem cliente preenchido, só o documento", () => {
     expect(buildTelegramText("termo.docx", campos, { nome_cliente: "" })).toBe("termo")
   })
+  it("sempre leva o nome do agente quando preenchido", () => {
+    const comAgente = fields("nome_cliente", "nome_agente", "nome_agente_maiusculo")
+    expect(
+      buildTelegramText("termo.docx", comAgente, {
+        nome_cliente: "Ana Souza",
+        nome_agente: "Gabriel Carneiro de Oliveira",
+        nome_agente_maiusculo: "GABRIEL CARNEIRO DE OLIVEIRA",
+      }),
+    ).toBe("termo - Ana Souza - Gabriel Carneiro de Oliveira")
+    expect(buildTelegramText("termo.docx", comAgente, { nome_cliente: "Ana Souza", nome_agente: "" })).toBe("termo - Ana Souza")
+  })
 })

@@ -163,7 +163,16 @@ export function buildPdfFileName(
   return `${[document, clientPart, cpfPart].filter(Boolean).join("-")}.pdf`
 }
 
-/** Texto para o Telegram: `<nome do documento> - <nome do cliente>` (o cliente é omitido se faltar). */
+/** Campo do nome do agente (`nome_agente`); a variante em maiúsculas (`nome_agente_maiusculo`) só vale se for a única. */
+export function pickAgentField(fields: TemplateField[]): TemplateField | null {
+  const agents = fields.filter((f) => f.type === "text" && hasWord(f.name, ["agente"]))
+  return agents.find((f) => !hasWord(f.name, ["maiusculo", "maiuscula"])) ?? agents[0] ?? null
+}
+
+/**
+ * Texto para o Telegram: `<nome do documento> - <nome do cliente> - <nome do agente>`.
+ * Cliente e agente são omitidos se faltarem; o agente vai sempre que o modelo tiver o campo preenchido.
+ */
 export function buildTelegramText(
   templateName: string,
   fields: TemplateField[],
@@ -172,6 +181,9 @@ export function buildTelegramText(
 ): string {
   const document = templateName.replace(/\.docx$/i, "").trim() || "documento"
   const { client } = resolvePicks(fields, values, picks)
-  const name = client ? (values[client.name] ?? "").trim().replace(/\s+/g, " ") : ""
-  return name ? `${document} - ${name}` : document
+  const clean = (text: string | undefined) => (text ?? "").trim().replace(/\s+/g, " ")
+  const name = client ? clean(values[client.name]) : ""
+  const agentField = pickAgentField(fields)
+  const agent = agentField ? clean(values[agentField.name]) : ""
+  return [document, name, agent].filter(Boolean).join(" - ")
 }
