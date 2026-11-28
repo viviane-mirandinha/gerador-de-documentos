@@ -1,0 +1,41 @@
+Dá para usar no Steam Deck. O código já trata Flatpak e Wayland, que são o que o SteamOS usa. Só li o código e não testei num Deck. Faça tudo no Modo Desktop, abrindo o Konsole.
+
+1. LibreOffice
+
+No SteamOS a raiz do sistema é somente leitura, então não use pacman. Instale pela loja Discover (procure "LibreOffice") ou pelo terminal:
+
+flatpak install flathub org.libreoffice.LibreOffice
+
+O app detecta o Flatpak sozinho. Ele guarda os temporários em ~/.cache/gerador-pdf, porque o LibreOffice do Flatpak não enxerga o /tmp.
+
+2. Node e pnpm
+
+O SteamOS não vem com Node. Instale na sua pasta pessoal, sem mexer no sistema:
+
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/master/install.sh | bash
+
+Feche e abra o Konsole, depois:
+
+nvm install --lts
+corepack enable pnpm
+
+Se o corepack enable reclamar de permissão, use npm install -g pnpm. O nvm instala o Node em ~/.nvm, então esse comando não precisa de sudo.
+
+3. Rodar o app
+
+Dentro da pasta do projeto:
+
+pnpm install
+
+(só na primeira vez)
+
+pnpm start:local
+
+O comando compila o app, sobe o servidor e abre o navegador com xdg-open. Se o navegador não abrir, ele mostra o endereço no terminal.
+
+4. Detalhes
+
+Fontes: o Deck não tem Calibri nem Times New Roman. O LibreOffice troca por equivalentes (Carlito, Liberation), e o PDF pode sair um pouco diferente do gerado no Word. Se seus modelos usam fontes específicas, copie os .ttf para ~/.local/share/fonts.
+Copiar arquivo para a área de transferência: no Linux isso precisa de wl-copy ou xclip. O SteamOS não costuma trazer nenhum dos dois, e o recurso fica indisponível. Todo o resto funciona. Se você sentir falta, dá para instalar o wl-clipboard por outro caminho.
+Atalho de duplo clique: crie um Gerador.sh (cd "$(dirname "$0")" && pnpm start:local) e dê permissão com chmod +x Gerador.sh. Com o nvm, o Node só entra no PATH em terminal interativo. O .sh pode precisar de source ~/.nvm/nvm.sh na primeira linha. Se quiser, eu crio o script.
+Atualizações do SteamOS: elas podem apagar o que foi instalado fora da pasta pessoal. Tudo acima fica no Flatpak e em ~/.nvm, que sobrevivem.

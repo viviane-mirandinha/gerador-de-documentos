@@ -23,6 +23,18 @@
         "username": "will307",
         "accessHash": "4747308124288348878"
       }
+    },
+    {
+      "id": "5c982cff-3e6d-4ab1-9993-4179c883f3cb",
+      "label": "Max",
+      "color": "turquesa",
+      "chat": {
+        "id": "8894373318",
+        "title": "Max Line 3",
+        "kind": "user",
+        "username": "iamline02",
+        "accessHash": "-3064446032628120958"
+      }
     }
   ]
 }

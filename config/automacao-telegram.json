@@ -14,7 +14,8 @@
       "words": [
         "patricia",
         "patricia costa",
-        "patricia costa ferreira"
+        "patricia costa ferreira",
+        "agente patricia"
       ]
     },
     {
@@ -23,7 +24,8 @@
         "alice",
         "alice aquino",
         "alice aquino zanin",
-        "alice zanin"
+        "alice zanin",
+        "agente alice"
       ]
     },
     {
@@ -32,7 +34,18 @@
         "gabriel",
         "gabriel carneiro",
         "gabriel carneiro de oliveira",
-        "gabriel de oliveira"
+        "gabriel de oliveira",
+        "agente gabriel"
+      ]
+    },
+    {
+      "name": "Leonardo de Oliveira Lima",
+      "words": [
+        "agente leonardo",
+        "leonardo",
+        "leonardo de oliveira",
+        "leonardo de oliveira lima",
+        "leonardo lima"
       ]
     }
   ],
