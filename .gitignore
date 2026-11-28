@@ -2,3 +2,6 @@
 /node_modules
 config/cache-cpf.json
 config/cache-cpf.json
+
+# Arquivos temporarios do Word
+~$*
