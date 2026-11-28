@@ -1,6 +1,5 @@
 .next
 /node_modules
-/config/historico.json
 /modelos
 config/cache-cpf.json
 config/cache-cpf.json
