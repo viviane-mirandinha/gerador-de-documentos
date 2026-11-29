@@ -1,7 +1,9 @@
 .next
 /node_modules
-config/cache-cpf.json
-config/cache-cpf.json
+
+# Dados pessoais: ficam só na máquina (ou no volume do servidor), nunca no git.
+config/*
+!config/.gitkeep
 
 # Arquivos temporarios do Word
 ~$*
