@@ -1,5 +1,5 @@
 import { buildAutoDocument } from "./auto-document"
-import { findAgent, RequestTracker, WINDOW_MS, type Ready } from "./auto-request"
+import { findAgent, hasKeyword, RequestTracker, WINDOW_MS, type Ready } from "./auto-request"
 import { readAutomation, writeAutomation, type AutomationConfig } from "./automation-config"
 import { lookupCpf } from "./cpfhub"
 import { convertDocxToPdf } from "./converter"
@@ -267,7 +267,11 @@ function onMessage(message: IncomingMessage): void {
   if (!config?.chat || !tracker) return
   if (message.hasFile || !message.text.trim() || message.text.startsWith(NOTICE_PREFIX)) return
   const watched = config.chat.id === "me" ? st.ownId : config.chat.id
-  if (message.chatId !== watched) return
+  if (message.chatId !== watched) {
+    // Só avisa de mensagens com a palavra-chave (as de outros chats são o normal e não são lidas).
+    if (hasKeyword(message.text)) log("warn", `Mensagem com a palavra-chave chegou de outro chat (${message.chatId}), mas escuto ${watched}. Ignorada.`)
+    return
+  }
   if (st.seen.has(message.id)) return
   st.seen.add(message.id)
   if (st.seen.size > 500) st.seen.delete(st.seen.values().next().value as number)
