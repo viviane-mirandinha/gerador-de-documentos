@@ -97,6 +97,26 @@ describe("extractClient", () => {
   })
 })
 
+describe("consulta de CPF completa", () => {
+  it("usa só o primeiro CPF da mensagem (ignora vizinhos)", () => {
+    const text = `🔍 CONSULTA CPF COMPLETA
+👤 DADOS PESSOAIS
+• Nome: MARIA EXEMPLO SILVA
+• CPF: 529.982.247-25
+👨‍👩‍👧 FILIAÇÃO
+• Mãe: ANA EXEMPLO SILVA
+🏘️ VIZINHOS (2)
+1. VIZINHO UM TESTE
+   CPF: 111.444.777-35 | RUA A, 10
+2. VIZINHO DOIS TESTE
+   CPF: 390.533.447-05 | RUA A, 20`
+    const out = extractClient([text, "Termo"])
+    expect(out.problems).toEqual([])
+    expect(out.name).toBe("Maria Exemplo Silva")
+    expect(out.cpf).toBe("52998224725")
+  })
+})
+
 describe("RequestTracker (janela de 1 minuto)", () => {
   const T0 = 1_000_000
 

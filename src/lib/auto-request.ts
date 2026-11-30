@@ -177,7 +177,7 @@ const INVISIBLE = /[​-‏‪-‮⁠﻿]/g
 const FORMATTING = /[*`~]+|(?<![\p{L}\d])_+|_+(?![\p{L}\d])/gu
 
 /** Consulta de CPF em outros formatos: "👤 NOME DO CLIENTE" é a linha do nome (vira "NAME: NOME DO CLIENTE"). */
-const NAME_ICON = /^👤[\uFE0F\u200d]*\s*/u
+const NAME_ICON = /^👤[\uFE0F\u200d]*(?!\s*dados\s+pessoais\b)\s*/iu
 /** Ícones (emoji) no começo da linha: "📋 CPF: 000..." → "CPF: 000...". */
 const LEADING_ICONS = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200d\s]+/u
 
@@ -225,11 +225,14 @@ export function parseMessage(
   client: ClientName = clientOf([text]),
 ): ParsedMessage {
   const out: ParsedMessage = { cpfLabeled: [], cpfLoose: [], free: [] }
+  // Consulta de CPF completa (traz vizinhos, parentes...): só o primeiro CPF da mensagem é o do cliente.
+  const consulta = /consulta\s+cpf|dados\s+pessoais/.test(fold(text))
+  const cpfCount = () => out.cpfLabeled.length + out.cpfLoose.length
   for (const rawLine of text.split(/\r?\n/)) {
     const line = stripPrefix(rawLine)
     if (agentInLine(line, client, agents)) {
       // Linha do agente: não é nome do cliente, mas um CPF escrito nela ainda vale.
-      for (const found of line.matchAll(CPF_LOOSE)) out.cpfLoose.push(found[0])
+      for (const found of line.matchAll(CPF_LOOSE)) if (!consulta || cpfCount() === 0) out.cpfLoose.push(found[0])
       continue
     }
     const match = LABEL.exec(line)
@@ -240,7 +243,7 @@ export function parseMessage(
       else if (NAME_LABELS.has(label)) out.name ??= value
       else if (NOTE_LABELS.has(label)) out.note ??= value
       else if (CPF_LABELS.has(label)) {
-        if (value) out.cpfLabeled.push(value)
+        if (value && (!consulta || cpfCount() === 0)) out.cpfLabeled.push(value)
       }
       // Outros rótulos (Location, Age, Ph, Line 1 number...) não interessam.
       continue
@@ -248,7 +251,7 @@ export function parseMessage(
     out.free.push(line)
   }
   for (const line of out.free) {
-    for (const found of line.matchAll(CPF_LOOSE)) out.cpfLoose.push(found[0])
+    for (const found of line.matchAll(CPF_LOOSE)) if (!consulta || cpfCount() === 0) out.cpfLoose.push(found[0])
   }
   return out
 }
