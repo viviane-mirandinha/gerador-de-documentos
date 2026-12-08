@@ -7,7 +7,6 @@
     "username": "thisisline2",
     "accessHash": "36027845481666709"
   },
-  "agent": "Leonardo de Oliveira Lima",
   "agents": [
     {
       "name": "Patrícia Costa Ferreira",
@@ -49,6 +48,46 @@
       ]
     }
   ],
-  "template": "confidencialidade.docx",
+  "profiles": [
+    {
+      "id": "termo",
+      "name": "Termo de confidencialidade",
+      "keywords": [
+        "termo",
+        "termos",
+        "confidencialidade"
+      ],
+      "template": "confidencialidade.docx",
+      "agent": "Leonardo de Oliveira Lima",
+      "fieldDefaults": {}
+    },
+    {
+      "id": "autodeclaracao",
+      "name": "Autodeclaração financeira",
+      "keywords": [
+        "autodeclaracao",
+        "autodeclaracao financeira",
+        "ficha financeira",
+        "declaracao financeira",
+        "declaracao"
+      ],
+      "template": "Autodeclaracao financeira.docx",
+      "agent": "Leonardo de Oliveira Lima",
+      "fieldDefaults": {}
+    },
+    {
+      "id": "novo-1796670809458-3nuoqs",
+      "name": "Ordem de reportes",
+      "keywords": [
+        "ordem de reportes",
+        "ordem de reporte",
+        "reporte",
+        "reportes"
+      ],
+      "template": "ordem de reportes.docx",
+      "agent": "Leonardo de Oliveira Lima",
+      "fieldDefaults": {}
+    }
+  ],
   "lookupName": true
 }

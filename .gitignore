@@ -1,7 +1,7 @@
 .next
 /node_modules
 config/cache-cpf.json
-config/cache-cpf.json
+config/seguranca-pdf.json
 
 # Arquivos temporarios do Word
 ~$*

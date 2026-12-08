@@ -8,6 +8,10 @@ import { automationStatus } from "./automation"
 import { readAutomation } from "./automation-config"
 import { convertDocxToPdfWithInfo, findConverters } from "./converter"
 import { AppError } from "./errors"
+import { resolveGhostscript } from "./pdf-raster"
+import { resolveQpdf } from "./pdf-security"
+import type { PdfSecurityConfig } from "./pdf-security-policy"
+import { readPdfSecurity } from "./pdf-security-store"
 import { checkTelegram, readTelegramConfig } from "./telegram"
 import { readDestinations } from "./telegram-store"
 import { listTemplates, templatesDir } from "./templates-dir"
@@ -15,7 +19,7 @@ import { listTemplates, templatesDir } from "./templates-dir"
 export type HealthStatus = "ok" | "warn" | "error"
 
 export interface HealthCheck {
-  id: "pdf" | "templates" | "config" | "password" | "telegram" | "automation"
+  id: "pdf" | "qpdf" | "ghostscript" | "templates" | "config" | "password" | "telegram" | "automation"
   title: string
   status: HealthStatus
   /** Uma linha: o que está acontecendo. */
@@ -223,6 +227,66 @@ async function checkAutomation(): Promise<HealthCheck> {
   }
 }
 
+async function checkPdfSecurity(): Promise<HealthCheck> {
+  const title = "Proteção do PDF (qpdf)"
+  let config: PdfSecurityConfig
+  try {
+    config = await readPdfSecurity()
+  } catch (error) {
+    return {
+      id: "qpdf",
+      title,
+      status: "error",
+      summary: "Não consegui ler a configuração da proteção do PDF.",
+      detail: error instanceof AppError ? error.message : undefined,
+      fix: "Corrija ou apague o arquivo config/seguranca-pdf.json (ou desligue a proteção em Configurações → Proteção do PDF).",
+    }
+  }
+  if (!config.enabled) {
+    return { id: "qpdf", title, status: "ok", summary: "Desligada: os PDFs saem como o conversor gerou." }
+  }
+  const qpdf = await resolveQpdf()
+  if (!qpdf) {
+    return {
+      id: "qpdf",
+      title,
+      status: "error",
+      summary: "A proteção está ligada, mas o qpdf não está instalado — os PDFs não serão gerados.",
+      fix: "Instale com `winget install QPDF.QPDF` (Windows), `brew install qpdf` (macOS) ou `sudo apt install qpdf` (Linux) e abra o programa de novo. Para gerar sem proteção, desligue em Configurações → Proteção do PDF.",
+    }
+  }
+  return {
+    id: "qpdf",
+    title,
+    status: "ok",
+    summary: "Senha de dono aplicada a todo PDF gerado.",
+    detail: `qpdf: ${qpdf.description}`,
+  }
+}
+
+/** O Ghostscript só é usado quando a rasterização é marcada na revisão: faltar não impede gerar PDF. */
+async function checkGhostscript(): Promise<HealthCheck> {
+  const title = "Rasterização (Ghostscript)"
+  const gs = await resolveGhostscript()
+  if (!gs) {
+    return {
+      id: "ghostscript",
+      title,
+      status: "warn",
+      summary: "Não encontrado (só é necessário para entregar o PDF como imagem).",
+      detail: "Procurei a variável GS_PATH, os comandos gswin64c, gswin32c e gs no PATH e a pasta padrão do Windows (C:\\Program Files\\gs).",
+      fix: "Baixe em https://ghostscript.com/releases/gsdnld.html (no Windows ele não está no winget), `brew install ghostscript` (macOS) ou `sudo apt install ghostscript` (Linux). Se já instalou, abra o programa de novo ou defina GS_PATH com o caminho do gswin64c (ou do gs).",
+    }
+  }
+  return {
+    id: "ghostscript",
+    title,
+    status: "ok",
+    summary: "Pronto para transformar o PDF em imagem quando você marcar essa opção na revisão.",
+    detail: `Ghostscript: ${gs.description}`,
+  }
+}
+
 /** Verificações rápidas (sem abrir o Word nem a rede). */
 export async function quickChecks(): Promise<HealthCheck[]> {
   return Promise.all([
@@ -230,6 +294,8 @@ export async function quickChecks(): Promise<HealthCheck[]> {
     checkTemplates(),
     checkConfig(),
     checkPassword(),
+    checkPdfSecurity(),
+    checkGhostscript(),
     checkTelegramConfigured(),
     checkAutomation(),
   ])

@@ -58,6 +58,8 @@ vi.mock("@/lib/cpfhub", async () => {
   }
 })
 vi.mock("@/lib/converter", () => ({ convertDocxToPdf: async () => Buffer.from("%PDF-simulado") }))
+// A proteção do PDF (qpdf) não faz parte deste fluxo: entra só no PDF de verdade, na hora de entregar.
+vi.mock("@/lib/pdf-security", () => ({ protectPdf: async (pdf: Buffer) => pdf }))
 vi.mock("@/lib/notify", () => ({
   notifyWindows: async (title: string, body: string) => {
     toasts.push({ title, body })

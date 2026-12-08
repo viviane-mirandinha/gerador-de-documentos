@@ -39,11 +39,13 @@ import {
   forgetClient,
   getClients,
   clientDocument,
+  getRasterizeChoice,
   getRecents,
   groupTemplates,
   pickClientValues,
   pushRecent,
   saveDraft,
+  saveRasterizeChoice,
   saveClient,
   timeAgo,
   toggleFavorite,
@@ -136,7 +138,7 @@ export function Generator() {
   const [busy, setBusy] = useState<"reading" | "generating" | "copying" | "sending" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [confirmEmpty, setConfirmEmpty] = useState(false)
-  const [done, setDone] = useState<{ mode: Mode; name: string } | null>(null)
+  const [done, setDone] = useState<{ mode: Mode; name: string; rasterized: boolean } | null>(null)
   // "auto" | "none" | "f:<campo>" para o campo do nome e do CPF no nome do arquivo.
   const [nameChoice, setNameChoice] = useState("auto")
   const [cpfChoice, setCpfChoice] = useState("auto")
@@ -171,7 +173,7 @@ export function Generator() {
   const [telegramCopied, setTelegramCopied] = useState(false)
   const [telegram, setTelegram] = useState<TelegramStatus | null>(null)
   const [sendingId, setSendingId] = useState<string | null>(null)
-  const [sent, setSent] = useState<{ label: string; chat: string; destination: string; messageId: number } | null>(null)
+  const [sent, setSent] = useState<{ label: string; chat: string; destination: string; messageId: number; rasterized: boolean } | null>(null)
   const [undoing, setUndoing] = useState(false)
   const [undone, setUndone] = useState(false)
   // Nomes digitados em MAIÚSCULAS e convertidos: guarda o original para o botão "RETORNAR PRA MAIÚSCULO".
@@ -185,6 +187,9 @@ export function Generator() {
   const [preview, setPreview] = useState<string | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
+  // Entrega em imagem: cada página vira desenho, então o PDF deixa de ter texto selecionável.
+  // A escolha fica guardada no navegador (vale para os próximos documentos).
+  const [rasterize, setRasterize] = useState(false)
   // Cada pedido de prévia tem um número; resposta de um pedido antigo (ex.: usuário voltou a editar) é descartada.
   const previewRun = useRef(0)
   const lastRunValues = useRef<string | null>(null)
@@ -265,6 +270,7 @@ export function Generator() {
       setFavorites(getFavorites())
       setRecents(getRecents())
       setClients(getClients())
+      setRasterize(getRasterizeChoice())
     })
     return () => {
       cancelled = true
@@ -564,6 +570,25 @@ export function Generator() {
     setPreviewError(null)
   }
 
+  /** Pede a entrega em imagem em todo envio (prévia, download, cópia e Telegram). */
+  function withRasterize(body: FormData): FormData {
+    if (rasterize) body.append("rasterize", "1")
+    return body
+  }
+
+  /**
+   * Liga/desliga a entrega em imagem. Com a revisão aberta, a prévia é gerada de novo para mostrar exatamente
+   * o que vai sair no download, na cópia e no Telegram.
+   */
+  function toggleRasterize(checked: boolean) {
+    setRasterize(checked)
+    saveRasterizeChoice(checked)
+    setConfirmEmpty(false)
+    setDone(null)
+    setSent(null)
+    if (step === 2) void showPreview()
+  }
+
   /** Gera a prévia do PDF (a revisão a pede sozinha ao abrir). `current` são os valores já convertidos. */
   async function showPreview(current: Record<string, string> = values) {
     if (!source) return
@@ -572,7 +597,7 @@ export function Generator() {
     setPreviewError(null)
     setPreviewing(true)
     try {
-      const body = sourceBody(source)
+      const body = withRasterize(sourceBody(source))
       body.append("values", JSON.stringify(current))
       if (picks.nameField !== undefined) body.append("nameField", picks.nameField ?? "")
       if (picks.cpfField !== undefined) body.append("cpfField", picks.cpfField ?? "")
@@ -597,7 +622,7 @@ export function Generator() {
     setDone(null)
     setBusy(mode === "copy" ? "copying" : "generating")
     try {
-      const body = sourceBody(source)
+      const body = withRasterize(sourceBody(source))
       body.append("values", JSON.stringify(values))
       if (picks.nameField !== undefined) body.append("nameField", picks.nameField ?? "")
       if (picks.cpfField !== undefined) body.append("cpfField", picks.cpfField ?? "")
@@ -613,7 +638,7 @@ export function Generator() {
           return
         }
         const data = (await response.json()) as { fileName: string }
-        setDone({ mode, name: data.fileName })
+        setDone({ mode, name: data.fileName, rasterized: rasterize })
         setConfirmEmpty(false)
         rememberRun()
         return
@@ -633,7 +658,7 @@ export function Generator() {
       link.click()
       link.remove()
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
-      setDone({ mode, name })
+      setDone({ mode, name, rasterized: rasterize })
       setConfirmEmpty(false)
       rememberRun()
     } catch {
@@ -663,7 +688,7 @@ export function Generator() {
     setUndone(false)
     setBusy("sending")
     try {
-      const body = sourceBody(source)
+      const body = withRasterize(sourceBody(source))
       body.append("values", JSON.stringify(values))
       if (picks.nameField !== undefined) body.append("nameField", picks.nameField ?? "")
       if (picks.cpfField !== undefined) body.append("cpfField", picks.cpfField ?? "")
@@ -673,7 +698,7 @@ export function Generator() {
         return
       }
       const data = (await response.json()) as { label: string; chat: string; destination: string; messageId: number }
-      setSent(data)
+      setSent({ ...data, rasterized: rasterize })
       rememberRun()
     } catch {
       setError("Não consegui falar com o servidor local. Ele está rodando?")
@@ -1166,6 +1191,23 @@ export function Generator() {
               Nome do arquivo: <span className="font-mono break-all text-foreground">{pdfName}</span>
             </p>
 
+            <label className="flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={rasterize}
+                onChange={(e) => toggleRasterize(e.target.checked)}
+                className="mt-0.5 size-4 accent-[var(--color-primary)]"
+              />
+              <span>
+                Rasterizar o PDF (entregar cada página como imagem)
+                <span className="block text-xs text-muted-foreground">
+                  O texto deixa de ser selecionável, copiável e editável, e o Ctrl+F não encontra nada. Vale para o
+                  download, a cópia e o envio pelo Telegram — a prévia ao lado mostra como vai sair. Pode levar alguns
+                  segundos a mais e o arquivo costuma ficar maior.
+                </span>
+              </span>
+            </label>
+
             {confirmEmpty && (
               <Alert className="border-amber-500/50" role="alertdialog">
                 <AlertTitle>
@@ -1210,6 +1252,7 @@ export function Generator() {
                 <AlertTitle>Enviado para o Telegram</AlertTitle>
                 <AlertDescription>
                   O PDF e a mensagem foram enviados para {sent.chat} (botão {sent.label}).
+                  {sent.rasterized && " O PDF foi enviado em imagem: o texto não pode ser selecionado nem editado."}
                 </AlertDescription>
                 <Button
                   variant="outline"
@@ -1238,6 +1281,7 @@ export function Generator() {
                   {done.mode === "copy"
                     ? `${done.name} está na área de transferência. Cole com Ctrl+V (⌘V no Mac) no e-mail, WhatsApp ou pasta.`
                     : `O download de ${done.name} foi iniciado. Nada foi guardado no servidor.`}
+                  {done.rasterized && " O PDF saiu em imagem: o texto não pode ser selecionado nem editado."}
                 </AlertDescription>
               </Alert>
             )}

@@ -85,6 +85,18 @@ export function groupTemplates<T extends { name: string }>(
   ].filter((g) => g.items.length > 0)
 }
 
+// --- rasterização -----------------------------------------------------------------
+
+/** A escolha feita na tela de revisão: entregar o PDF como imagem, sem texto selecionável. */
+export function getRasterizeChoice(): boolean {
+  return read<unknown>("rasterizar", false) === true
+}
+
+/** Guarda a escolha para os próximos documentos (marque uma vez, vale para todos). */
+export function saveRasterizeChoice(enabled: boolean): void {
+  write("rasterizar", enabled)
+}
+
 // --- último cliente -------------------------------------------------------------
 
 export interface LastClient {

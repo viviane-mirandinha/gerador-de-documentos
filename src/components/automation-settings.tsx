@@ -9,9 +9,10 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import type { AutomationConfig } from "@/lib/automation-config"
-import { DEFAULT_AGENT, MAX_AGENT_LENGTH, MAX_AGENTS } from "@/lib/automation-shared"
+import type { AutomationConfig, DocumentProfile } from "@/lib/automation-config"
+import { MAX_AGENT_LENGTH, MAX_AGENTS, MAX_PROFILES } from "@/lib/automation-shared"
 import type { AutomationEvent, AutomationStatus } from "@/lib/automation"
+import type { TemplateField } from "@/lib/fields"
 import { KIND_LABEL, type ChatInfo } from "@/lib/telegram-destinations"
 import { cn } from "@/lib/utils"
 
@@ -50,6 +51,37 @@ const toRows = (agents: AutomationConfig["agents"]): AgentRow[] => agents.map((a
 const fromRows = (rows: AgentRow[]) =>
   rows.map((row) => ({ name: row.name, words: row.words.split(/[,;\n]/).map((w) => w.trim()).filter(Boolean) }))
 
+/** Um documento automático na tela: as palavras-chave ficam num texto só, separadas por vírgula. */
+interface ProfileRow {
+  id: string
+  name: string
+  keywords: string
+  template: string
+  agent: string
+  /** Valor de fábrica de cada campo do modelo, por nome do campo. */
+  fieldDefaults: Record<string, string>
+}
+
+const newProfileId = () => `novo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+const toProfileRows = (profiles: DocumentProfile[]): ProfileRow[] =>
+  profiles.map((p) => ({
+    id: p.id,
+    name: p.name,
+    keywords: p.keywords.join(", "),
+    template: p.template,
+    agent: p.agent,
+    fieldDefaults: { ...p.fieldDefaults },
+  }))
+const fromProfileRows = (rows: ProfileRow[]): DocumentProfile[] =>
+  rows.map((row) => ({
+    id: row.id,
+    name: row.name.trim(),
+    keywords: row.keywords.split(/[,;\n]/).map((w) => w.trim()).filter(Boolean),
+    template: row.template,
+    agent: row.agent.trim(),
+    fieldDefaults: row.fieldDefaults,
+  }))
+
 const TIME = new Intl.DateTimeFormat("pt-BR", { timeStyle: "short", dateStyle: "short", timeZone: "America/Sao_Paulo" })
 
 export function AutomationSettings() {
@@ -57,9 +89,11 @@ export function AutomationSettings() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [templates, setTemplates] = useState<string[]>([])
   const [chat, setChat] = useState<ChatInfo | null>(null)
-  const [agent, setAgent] = useState(DEFAULT_AGENT)
+  const [profiles, setProfiles] = useState<ProfileRow[]>([])
+  const [profileFields, setProfileFields] = useState<Record<string, TemplateField[]>>({})
+  const [fieldsLoading, setFieldsLoading] = useState<Record<string, boolean>>({})
+  const [fieldsError, setFieldsError] = useState<Record<string, string>>({})
   const [agents, setAgents] = useState<AgentRow[]>([])
-  const [template, setTemplate] = useState("")
   const [enabled, setEnabled] = useState(false)
   const [lookupName, setLookupName] = useState(true)
   const [changing, setChanging] = useState(false)
@@ -83,9 +117,9 @@ export function AutomationSettings() {
         if (cancelled) return
         setSnapshot(data)
         setChat(data.config.chat)
-        setAgent(data.config.agent)
+        setProfiles(toProfileRows(data.config.profiles))
+        for (const p of data.config.profiles) if (p.template) void loadFields(p.id, p.template)
         setAgents(toRows(data.config.agents))
-        setTemplate(data.config.template)
         setEnabled(data.config.enabled)
         setLookupName(data.config.lookupName)
         setTemplates(list.templates.map((t) => t.name))
@@ -108,6 +142,32 @@ export function AutomationSettings() {
     }
   }, [])
 
+  /** Busca os campos do modelo escolhido, para mostrar um valor padrão por campo. */
+  async function loadFields(rowId: string, templateName: string) {
+    setFieldsLoading((m) => ({ ...m, [rowId]: true }))
+    setFieldsError((m) => ({ ...m, [rowId]: "" }))
+    try {
+      const body = new FormData()
+      body.set("template", templateName)
+      const response = await fetch("/api/fields", { method: "POST", body })
+      if (!response.ok) throw new Error(await readError(response))
+      const data = (await response.json()) as { fields: TemplateField[] }
+      setProfileFields((m) => ({ ...m, [rowId]: data.fields }))
+    } catch (e) {
+      setProfileFields((m) => ({ ...m, [rowId]: [] }))
+      setFieldsError((m) => ({ ...m, [rowId]: e instanceof Error && e.message ? e.message : "Não consegui ler os campos do modelo." }))
+    } finally {
+      setFieldsLoading((m) => ({ ...m, [rowId]: false }))
+    }
+  }
+
+  function setFieldDefault(rowId: string, fieldName: string, value: string) {
+    setProfiles((list) =>
+      list.map((r) => (r.id === rowId ? { ...r, fieldDefaults: { ...r.fieldDefaults, [fieldName]: value } } : r)),
+    )
+    setJustSaved(false)
+  }
+
   async function save() {
     setBusy(true)
     setError(null)
@@ -116,7 +176,7 @@ export function AutomationSettings() {
       const response = await fetch("/api/telegram/automation", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled, chat, agent, agents: fromRows(agents), template, lookupName }),
+        body: JSON.stringify({ enabled, chat, agents: fromRows(agents), profiles: fromProfileRows(profiles), lookupName }),
       })
       if (!response.ok) {
         setError(await readError(response))
@@ -125,6 +185,7 @@ export function AutomationSettings() {
       const data = (await response.json()) as Snapshot
       setSnapshot(data)
       setChat(data.config.chat)
+      setProfiles(toProfileRows(data.config.profiles))
       setAgents(toRows(data.config.agents))
       setChanging(false)
       setJustSaved(true)
@@ -141,11 +202,10 @@ export function AutomationSettings() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Documento automático</CardTitle>
+        <CardTitle>Documentos automáticos</CardTitle>
         <CardDescription>
-          Escolha um chat. Quando nele aparecer a palavra <span className="font-medium">termo</span> ou{" "}
-          <span className="font-medium">confidencialidade</span> junto com o nome e o CPF do cliente, o app gera o PDF e o
-          envia nesse mesmo chat, com a mensagem{" "}
+          Escolha um chat. Quando nele aparecer a palavra-chave de um dos documentos abaixo junto com o nome e o CPF
+          do cliente, o app gera o PDF daquele documento e o envia nesse mesmo chat, com a mensagem{" "}
           <span className="font-mono">modelo - cliente - agente</span>.
         </CardDescription>
       </CardHeader>
@@ -212,51 +272,152 @@ export function AutomationSettings() {
               )}
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="auto-agente">Nome padrão do agente</Label>
-                <Input
-                  id="auto-agente"
-                  autoComplete="off"
-                  maxLength={MAX_AGENT_LENGTH}
-                  value={agent}
-                  onChange={(e) => {
-                    setAgent(e.target.value)
-                    setJustSaved(false)
-                  }}
-                />
+            <div className="space-y-3">
+              <div>
+                <p className="text-sm font-medium">Documentos</p>
                 <p className="text-xs text-muted-foreground">
-                  Sai no documento assim que ele é gerado, antes de qualquer outro nome chegar nas mensagens.
+                  Cada documento tem suas próprias palavras-chave, modelo e agente padrão (quem sai no documento
+                  enquanto nenhum outro agente é indicado nas mensagens).
                 </p>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="auto-modelo">Modelo do documento</Label>
-                <select
-                  id="auto-modelo"
-                  value={template}
-                  onChange={(e) => {
-                    setTemplate(e.target.value)
-                    setJustSaved(false)
-                  }}
-                  className="h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {!templates.includes(template) && <option value={template}>{template || "(escolha)"}</option>}
-                  {templates.map((name) => (
-                    <option key={name} value={name}>
-                      {name.replace(/\.docx$/i, "")}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {profiles.map((row, index) => (
+                <div key={row.id} className="space-y-3 rounded-lg border p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex-1 space-y-1.5">
+                      <Label htmlFor={`perfil-nome-${index}`}>Nome do documento</Label>
+                      <Input
+                        id={`perfil-nome-${index}`}
+                        autoComplete="off"
+                        value={row.name}
+                        onChange={(e) => {
+                          setProfiles((list) => list.map((r, i) => (i === index ? { ...r, name: e.target.value } : r)))
+                          setJustSaved(false)
+                        }}
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="mt-6"
+                      aria-label={`Remover ${row.name || "documento"}`}
+                      onClick={() => {
+                        setProfiles((list) => list.filter((_, i) => i !== index))
+                        setJustSaved(false)
+                      }}
+                    >
+                      <Trash2 aria-hidden="true" />
+                    </Button>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor={`perfil-palavras-${index}`}>Palavras-chave</Label>
+                      <Input
+                        id={`perfil-palavras-${index}`}
+                        autoComplete="off"
+                        placeholder="ex.: termo, confidencialidade"
+                        value={row.keywords}
+                        onChange={(e) => {
+                          setProfiles((list) => list.map((r, i) => (i === index ? { ...r, keywords: e.target.value } : r)))
+                          setJustSaved(false)
+                        }}
+                      />
+                      <p className="text-xs text-muted-foreground">Qualquer uma delas, em qualquer lugar da mensagem, gera este documento.</p>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor={`perfil-modelo-${index}`}>Modelo do documento</Label>
+                      <select
+                        id={`perfil-modelo-${index}`}
+                        value={row.template}
+                        onChange={(e) => {
+                          const template = e.target.value
+                          setProfiles((list) => list.map((r, i) => (i === index ? { ...r, template } : r)))
+                          setJustSaved(false)
+                          if (template) void loadFields(row.id, template)
+                        }}
+                        className="h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {!templates.includes(row.template) && <option value={row.template}>{row.template || "(escolha)"}</option>}
+                        {templates.map((name) => (
+                          <option key={name} value={name}>
+                            {name.replace(/\.docx$/i, "")}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor={`perfil-agente-${index}`}>Agente padrão</Label>
+                    <Input
+                      id={`perfil-agente-${index}`}
+                      autoComplete="off"
+                      maxLength={MAX_AGENT_LENGTH}
+                      value={row.agent}
+                      onChange={(e) => {
+                        setProfiles((list) => list.map((r, i) => (i === index ? { ...r, agent: e.target.value } : r)))
+                        setJustSaved(false)
+                      }}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Sai no documento assim que ele é gerado, antes de qualquer outro nome chegar nas mensagens.
+                    </p>
+                  </div>
+
+                  {row.template && (
+                    <div className="space-y-2 border-t pt-3">
+                      <p className="text-xs font-medium">Valores padrão dos campos do modelo</p>
+                      {fieldsLoading[row.id] ? (
+                        <p className="text-xs text-muted-foreground">Lendo os campos do modelo…</p>
+                      ) : fieldsError[row.id] ? (
+                        <p className="text-xs text-destructive">{fieldsError[row.id]}</p>
+                      ) : (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          {(profileFields[row.id] ?? []).map((field) => (
+                            <div key={field.name} className="space-y-1.5">
+                              <Label htmlFor={`perfil-campo-${index}-${field.name}`}>{field.label}</Label>
+                              <Input
+                                id={`perfil-campo-${index}-${field.name}`}
+                                autoComplete="off"
+                                value={row.fieldDefaults[field.name] ?? ""}
+                                onChange={(e) => setFieldDefault(row.id, field.name, e.target.value)}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        Preenche o campo quando ele não vem da mensagem (nome, CPF, agente e data são sempre
+                        automáticos). Deixe em branco para o campo sair vazio no documento.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ))}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={profiles.length >= MAX_PROFILES}
+                onClick={() => {
+                  setProfiles((list) => [
+                    ...list,
+                    { id: newProfileId(), name: "", keywords: "", template: "", agent: "", fieldDefaults: {} },
+                  ])
+                  setJustSaved(false)
+                }}
+              >
+                <Plus data-icon="inline-start" aria-hidden="true" />
+                Adicionar documento
+              </Button>
             </div>
 
             <div className="space-y-3 rounded-lg border p-3">
               <div>
                 <p className="text-sm font-medium">Outros nomes de agente</p>
                 <p className="text-xs text-muted-foreground">
-                  Se o nome completo vier sozinho numa linha (ou com &ldquo;Agente&rdquo; na frente), ou uma das
-                  palavras extras vier em qualquer lugar que não seja o nome do cliente, o documento é refeito com esse
-                  agente e o anterior é apagado do chat.
+                  Valem para qualquer documento acima. Se o nome completo vier sozinho numa linha (ou com
+                  &ldquo;Agente&rdquo; na frente), ou uma das palavras extras vier em qualquer lugar que não seja o
+                  nome do cliente, o documento é refeito com esse agente e o anterior é apagado do chat.
                 </p>
               </div>
               {agents.length === 0 && <p className="text-sm text-muted-foreground">Nenhum agente na lista.</p>}
@@ -346,7 +507,7 @@ export function AutomationSettings() {
                 }}
                 className="size-4 accent-[var(--color-primary)]"
               />
-              Ligar o documento automático
+              Ligar os documentos automáticos
             </label>
 
             {error && (
@@ -359,7 +520,7 @@ export function AutomationSettings() {
               <Alert role="status">
                 <AlertTitle>Configuração salva</AlertTitle>
                 <AlertDescription>
-                  {enabled ? "A escuta foi religada com essas opções." : "O documento automático está desligado."}
+                  {enabled ? "A escuta foi religada com essas opções." : "Os documentos automáticos estão desligados."}
                 </AlertDescription>
               </Alert>
             )}
@@ -377,7 +538,7 @@ export function AutomationSettings() {
 CPF: 00000000000
 Termo`}</pre>
               <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-                <li>A palavra pode estar em qualquer lugar, e em outra mensagem até 1 minuto antes ou depois.</li>
+                <li>A palavra-chave pode estar em qualquer lugar, e em outra mensagem até 1 minuto antes ou depois.</li>
                 <li>
                   Se vier o campo <span className="font-mono">nome puxado</span> com o nome completo, o documento usa esse
                   nome; vazio ou incompleto, usa o <span className="font-mono">NAME</span>.

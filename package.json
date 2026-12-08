@@ -9,6 +9,7 @@
     "start:local": "node scripts/start-local.mjs",
     "senha": "node scripts/definir-senha.mjs",
     "telegram": "node scripts/telegram-login.mjs",
+    "rasterizar": "node scripts/rasterizar-pdf.mjs",
     "inicio:instalar": "node scripts/inicio-automatico.mjs instalar",
     "inicio:remover": "node scripts/inicio-automatico.mjs remover",
     "inicio:status": "node scripts/inicio-automatico.mjs status",

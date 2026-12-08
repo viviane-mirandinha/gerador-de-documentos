@@ -3,6 +3,7 @@ import Link from "next/link"
 
 import { AutomationSettings } from "@/components/automation-settings"
 import { CpfHubSettings } from "@/components/cpfhub-settings"
+import { PdfSecuritySettings } from "@/components/pdf-security-settings"
 import { PresetsSettings } from "@/components/presets-settings"
 import { TelegramSettings } from "@/components/telegram-settings"
 
@@ -19,10 +20,11 @@ export default function Configuracoes() {
         </Link>
         <h1 className="mt-3 text-2xl font-semibold tracking-tight">Configurações</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Ficam salvas só nesta máquina, em <span className="font-mono">config/predefinidos.json</span>.
+          Ficam salvas só nesta máquina, na pasta <span className="font-mono">config/</span>.
         </p>
       </header>
       <div className="space-y-6">
+        <PdfSecuritySettings />
         <PresetsSettings />
         <CpfHubSettings />
         <TelegramSettings />

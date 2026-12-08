@@ -1,9 +1,9 @@
-import { DEFAULT_AGENTS, type AgentDef } from "./automation-shared"
+import { DEFAULT_AGENTS, DEFAULT_PROFILES, type AgentDef, type DocumentProfile } from "./automation-shared"
 import { restoreAccents } from "./name-accents"
 import { toProperName } from "./name-case"
 
-// Leitura dos pedidos automáticos: acha a palavra-chave ("termo" ou "confidencialidade") e os dados do cliente
-// (nome e CPF) nas mensagens de um chat. Tudo por regras fixas: nada é "interpretado", e nada é inventado.
+// Leitura dos pedidos automáticos: acha a palavra-chave de um dos documentos configurados e os dados do
+// cliente (nome e CPF) nas mensagens de um chat. Tudo por regras fixas: nada é "interpretado", e nada é inventado.
 
 /** A palavra-chave e os dados podem estar em mensagens separadas, com até 1 minuto de diferença. */
 export const WINDOW_MS = 60_000
@@ -15,9 +15,28 @@ function fold(text: string): string {
     .toLowerCase()
 }
 
-/** "termo" ou "confidencialidade" como palavra inteira, em qualquer lugar do texto. */
-export function hasKeyword(text: string): boolean {
-  return /(^|[^a-z0-9])(termos?|confidencialidade)(?![a-z0-9])/.test(fold(text))
+const escapeRegExpChars = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/** Uma palavra-chave (pode ter mais de uma palavra, ex.: "ficha financeira") como texto inteiro, em qualquer lugar. */
+function keywordPattern(keyword: string): RegExp {
+  const words = fold(keyword).trim().split(/\s+/).filter(Boolean).map(escapeRegExpChars)
+  return new RegExp(`(^|[^a-z0-9])${words.join("\\s+")}(?![a-z0-9])`)
+}
+
+/** Se alguma das palavras-chave do documento aparece no texto. */
+export function hasKeywordFor(profile: DocumentProfile, text: string): boolean {
+  const folded = fold(text)
+  return profile.keywords.some((keyword) => keywordPattern(keyword).test(folded))
+}
+
+/** O primeiro documento (entre os configurados) cuja palavra-chave aparece no texto. */
+export function matchProfile(text: string, profiles: DocumentProfile[]): DocumentProfile | undefined {
+  return profiles.find((profile) => hasKeywordFor(profile, text))
+}
+
+/** Usado nos testes e por quem só quer saber se há alguma palavra-chave conhecida (perfis de fábrica). */
+export function hasKeyword(text: string, profiles: DocumentProfile[] = DEFAULT_PROFILES): boolean {
+  return matchProfile(text, profiles) !== undefined
 }
 
 /** CPF com 11 dígitos e dígitos verificadores corretos. */
@@ -363,6 +382,8 @@ export interface Ready {
   cpf: string
   /** Agente reconhecido nas mesmas mensagens, se houver. */
   agent?: string
+  /** Qual documento (perfil) disparou o pedido, pela palavra-chave usada. */
+  profileId: string
 }
 
 export interface Failure {
@@ -373,8 +394,8 @@ export interface Failure {
 const byTime = (a: Msg, b: Msg) => a.at - b.at || a.id - b.id
 
 /**
- * Acompanha as mensagens de UM chat. Um pedido nasce quando aparece a palavra-chave; os dados podem estar na
- * mesma mensagem ou em outras até 1 minuto antes ou depois. Cada mensagem só serve a um pedido.
+ * Acompanha as mensagens de UM chat. Um pedido nasce quando aparece a palavra-chave de algum documento; os
+ * dados podem estar na mesma mensagem ou em outras até 1 minuto antes ou depois. Cada mensagem só serve a um pedido.
  */
 export class RequestTracker {
   private msgs: Msg[] = []
@@ -383,6 +404,7 @@ export class RequestTracker {
 
   constructor(
     private readonly windowMs = WINDOW_MS,
+    private readonly profiles: DocumentProfile[] = DEFAULT_PROFILES,
     private readonly agents: AgentDef[] = DEFAULT_AGENTS,
   ) {}
 
@@ -391,6 +413,8 @@ export class RequestTracker {
     this.msgs.push(msg)
     this.prune(msg.at)
     for (const trigger of this.pending()) {
+      const profile = matchProfile(trigger.text, this.profiles)
+      if (!profile) continue
       const extracted = extractClient(this.windowOf(trigger).map((m) => m.text), this.agents)
       if (extracted.name && extracted.cpf) {
         for (const m of this.windowOf(trigger)) this.used.add(m.id)
@@ -400,6 +424,7 @@ export class RequestTracker {
           nameSource: extracted.nameSource ?? "name",
           cpf: extracted.cpf,
           agent: extracted.agent,
+          profileId: profile.id,
         }
       }
     }
@@ -425,7 +450,9 @@ export class RequestTracker {
   }
 
   private pending(): Msg[] {
-    return this.msgs.filter((m) => !this.used.has(m.id) && !this.reported.has(m.id) && hasKeyword(m.text)).sort(byTime)
+    return this.msgs
+      .filter((m) => !this.used.has(m.id) && !this.reported.has(m.id) && matchProfile(m.text, this.profiles))
+      .sort(byTime)
   }
 
   private windowOf(trigger: Msg): Msg[] {

@@ -1,12 +1,13 @@
 import { buildAutoDocument } from "./auto-document"
 import { findAgent, RequestTracker, WINDOW_MS, type Ready } from "./auto-request"
-import { readAutomation, writeAutomation, type AutomationConfig } from "./automation-config"
+import { readAutomation, writeAutomation, type AutomationConfig, type DocumentProfile } from "./automation-config"
 import { lookupCpf } from "./cpfhub"
 import { convertDocxToPdf } from "./converter"
 import { AppError } from "./errors"
 import { formatCpf } from "./format"
 import { recordHistory } from "./history"
 import { notifyWindows } from "./notify"
+import { protectPdf } from "./pdf-security"
 import {
   deleteSentMessage,
   isListening,
@@ -20,12 +21,11 @@ import {
 import type { ChatInfo } from "./telegram-destinations"
 import { extractFields, renderDocx } from "./template"
 import { listTemplates, readTemplate } from "./templates-dir"
-import { normalize } from "./words"
 
-// Documento automático: escuta UM chat do Telegram e, quando chega "termo"/"confidencialidade" com nome e CPF,
-// gera o PDF do modelo e o envia no mesmo chat. Se logo depois chegar o nome de um agente reconhecido (veja
-// os agentes da configuração), o documento é refeito com esse agente e o anterior é apagado do chat.
-// Avisos de problema vão para as Mensagens salvas.
+// Documento automático: escuta UM chat do Telegram e, quando chega a palavra-chave de um dos documentos
+// configurados junto com nome e CPF, gera o PDF do modelo daquele documento e o envia no mesmo chat. Se logo
+// depois chegar o nome de um agente reconhecido (veja os agentes da configuração), o documento é refeito com
+// esse agente e o anterior é apagado do chat. Avisos de problema vão para as Mensagens salvas.
 
 /** Toda mensagem de aviso começa assim, e mensagens assim nunca disparam nada (evita laço). */
 export const NOTICE_PREFIX = "[Gerador]"
@@ -56,6 +56,7 @@ interface SentDoc {
   cpf: string
   agent: string
   chat: ChatInfo
+  profileId: string
 }
 
 interface State {
@@ -126,9 +127,13 @@ async function resolveTemplate(wanted: string): Promise<string> {
   const { templates } = await listTemplates()
   const exact = templates.find((t) => t.name.toLowerCase() === wanted.toLowerCase())
   if (exact) return exact.name
-  const similar = templates.find((t) => normalize(t.name).includes("confidencialidade"))
-  if (similar) return similar.name
   throw new AppError("bad_request", `O modelo "${wanted}" não está na pasta de modelos.`)
+}
+
+function findProfile(config: AutomationConfig, profileId: string): DocumentProfile {
+  const profile = config.profiles.find((p) => p.id === profileId)
+  if (!profile) throw new AppError("bad_request", "O documento desse pedido não está mais configurado.")
+  return profile
 }
 
 /** Trava de segurança contra rajadas: devolve falso (e avisa) se já houve documentos demais. */
@@ -146,11 +151,12 @@ async function allowRun(): Promise<boolean> {
 }
 
 /** Preenche o modelo e converte em PDF. */
-async function produce(config: AutomationConfig, input: { name: string; cpf: string; agent: string }) {
-  const templateName = await resolveTemplate(config.template)
+async function produce(profile: DocumentProfile, input: { name: string; cpf: string; agent: string }) {
+  const templateName = await resolveTemplate(profile.template)
   const bytes = await readTemplate(templateName)
-  const doc = buildAutoDocument(templateName, extractFields(bytes), input)
-  const pdf = await convertDocxToPdf(renderDocx(bytes, doc.values).docx)
+  const doc = buildAutoDocument(templateName, extractFields(bytes), input, profile.fieldDefaults)
+  // Mesma proteção dos PDFs feitos à mão: senha de dono + anotações achatadas.
+  const pdf = await protectPdf(await convertDocxToPdf(renderDocx(bytes, doc.values).docx))
   return { templateName, doc, pdf }
 }
 
@@ -181,7 +187,8 @@ async function generate(config: AutomationConfig, ready: Ready, at: number): Pro
     const telegram = await readTelegramConfig()
     if (!telegram) throw new AppError("telegram_not_configured", "O Telegram não está configurado.", 503)
     if (!config.chat) throw new AppError("bad_request", "Nenhum chat escolhido.")
-    const agent = ready.agent ?? config.agent
+    const profile = findProfile(config, ready.profileId)
+    const agent = ready.agent ?? profile.agent
     // Só NAME e CPF (sem "nome puxado" nem nome mais completo no NOTE): confere o nome completo na apicpf.
     let name = ready.name
     let lookupFailure: string | undefined
@@ -194,10 +201,10 @@ async function generate(config: AutomationConfig, ready: Ready, at: number): Pro
         lookupFailure = found.reason
       }
     }
-    const { templateName, doc, pdf } = await produce(config, { name, cpf: ready.cpf, agent })
+    const { templateName, doc, pdf } = await produce(profile, { name, cpf: ready.cpf, agent })
     const sent = await sendPdfToTelegram(telegram, config.chat, pdf, doc.fileName, doc.caption)
     const st = state()
-    st.docs.unshift({ at, messageId: sent.messageId, name, cpf: ready.cpf, agent, chat: config.chat })
+    st.docs.unshift({ at, messageId: sent.messageId, name, cpf: ready.cpf, agent, chat: config.chat, profileId: profile.id })
     st.docs.length = Math.min(st.docs.length, MAX_DOCS)
     await recordHistory({
       document: templateName.replace(/\.docx$/i, ""),
@@ -233,7 +240,8 @@ async function correctAgent(config: AutomationConfig, agent: string, arrivedAt: 
   try {
     const telegram = await readTelegramConfig()
     if (!telegram) throw new AppError("telegram_not_configured", "O Telegram não está configurado.", 503)
-    const { templateName, doc: built, pdf } = await produce(config, { name: doc.name, cpf: doc.cpf, agent })
+    const profile = findProfile(config, doc.profileId)
+    const { templateName, doc: built, pdf } = await produce(profile, { name: doc.name, cpf: doc.cpf, agent })
     // O PDF novo já está pronto. O errado sai do chat ANTES de o novo ser enviado: melhor o chat ficar sem
     // documento do que com o documento errado.
     try {
@@ -330,7 +338,7 @@ export async function startAutomation(): Promise<void> {
   }
 
   st.status = "connecting"
-  st.tracker = new RequestTracker(WINDOW_MS, config.agents)
+  st.tracker = new RequestTracker(WINDOW_MS, config.profiles, config.agents)
   try {
     st.ownId = await startListening(telegram, onMessage)
     st.status = "listening"
